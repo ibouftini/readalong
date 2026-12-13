@@ -281,6 +281,30 @@ class MicCheckTest(unittest.TestCase):
                 os.environ['READALONG_MIC'] = saved
 
 
+class ProbeTest(unittest.TestCase):
+    def test_a_refusal_whose_body_never_arrives_counts_as_no_answer(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        with socket.create_server(('127.0.0.1', 0)) as listener:
+            done = threading.Event()
+
+            def answer_the_head_only() -> None:
+                connection, _ = listener.accept()
+                with connection:
+                    connection.recv(1 << 16)
+                    connection.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 9\r\n\r\n')
+                    done.wait(5)
+
+            threading.Thread(target=answer_the_head_only, daemon=True).start()
+            try:
+                self.assertIsNone(serve.probe(f'http://127.0.0.1:{listener.getsockname()[1]}', 0.2))
+            finally:
+                done.set()
+
+
 class InstallLockTest(unittest.TestCase):
     def setUp(self) -> None:
         sys.path.insert(0, str(HERE))

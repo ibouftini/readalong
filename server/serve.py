@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     import numpy as np
     from kokoro_onnx import Kokoro
 
-VERSION = '0.2.0'
+VERSION = '0.2.1'
 # What the plugin and the service must agree on; raised when a route changes its meaning.
 PROTOCOL = 6
 DEFAULT_PORT = 8881
@@ -1523,10 +1523,12 @@ def run(args: argparse.Namespace) -> int:
 def probe(url: str, timeout: float = 1.0) -> tuple[int, dict[str, Any]] | None:
     """What URL/health answers: its status and what it says; None when nothing answers."""
     try:
-        with urllib.request.urlopen(f'{url.rstrip("/")}/health', timeout=timeout) as response:
+        try:
+            response = urllib.request.urlopen(f'{url.rstrip("/")}/health', timeout=timeout)
+        except urllib.error.HTTPError as err:
+            response = err  # A refusal answers too: its body is read below, where a timeout is caught.
+        with response:
             status, text = response.status, response.read(1 << 16)
-    except urllib.error.HTTPError as err:
-        status, text = err.code, err.read(1 << 16)
     except (urllib.error.URLError, OSError, ValueError):
         return None
     try:
