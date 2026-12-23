@@ -130,6 +130,12 @@
       "title": "Chime before auto-read",
       "description": "Play a soft two-note chime before an answer is read automatically. An answer that finishes while another Claude Code session's answer is being read is not read; with this on, its chime alone tells you it is ready. Reading started with the play button never chimes.",
       "default": true
+    },
+    "micPause": {
+      "type": "boolean",
+      "title": "Pause for the microphone",
+      "description": "Pause the reading when a program starts using your microphone, for dictation or a call, and read no answer automatically meanwhile. Off reads on whatever records, for a computer where something uses the microphone all the time.",
+      "default": true
     }
   }
 }

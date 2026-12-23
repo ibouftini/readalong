@@ -70,6 +70,10 @@ declare module 'claude-code' {
       autoRead: boolean | null
       /** The chime before auto-read, as picked in the settings menu; null until picked. */
       chime: boolean | null
+      /** Whether a microphone in use pauses the reading, as picked in the settings menu; null until picked. */
+      micPause: boolean | null
+      /** Whether the Advanced settings are unfolded, in the menu and the panel alike. */
+      advanced: boolean
       /** How the sentence being read is marked, as picked in the settings menu; null until picked. */
       highlight: 'marker' | 'underline' | 'off' | null
       /** The highlight's colour as picked in the settings menu, a name or `#RRGGBB`; null until picked. */

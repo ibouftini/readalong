@@ -191,7 +191,7 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     if (isPaused(r)) return false
-    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true })
+    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true, ignores_mic: !(await pausesForMic($, r.s)) })
     const isGranted = claimed.ok && claimed.data.granted === true
     if (r.isClosed || isPaused(r)) {
       // Ended or paused while it asked: a reading that does not play holds no voice.
@@ -276,6 +276,21 @@ export async function setVoice($: $, s: Settings, voice: string, hello: string, 
   if (r.voice === voice) return
   r.voice = voice
   await restartSentence($, r)
+}
+
+/** Has the reading heard now, if any, pause for the microphone or ignore it, as just picked: the voice takes it from a claim. */
+export async function applyMicPause($: $) {
+  const r = run
+  if (r !== null && r.isClaimed) await claim($, r)
+}
+
+/**
+ * Whether a microphone in use pauses the reading: as last picked, unless its configured value
+ * changed since. Read from `$.store`, where a pick is kept, as auto-read is (settings.tsx says why).
+ */
+async function pausesForMic($: $, s: Settings): Promise<boolean> {
+  const kept = (await $.store.get('micPause')) as { value?: unknown; configured?: unknown } | undefined
+  return typeof kept?.value === 'boolean' && kept.configured === s.micPause ? kept.value : s.micPause
 }
 
 async function restartSentence($: $, r: Run) {
@@ -395,7 +410,7 @@ async function ready($: $, r: Run): Promise<boolean> {
 
 /** Takes the voice for this reading, over any other session's; false when the service could not be asked, and the reading has ended. */
 async function claim($: $, r: Run): Promise<boolean> {
-  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false })
+  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false, ignores_mic: !(await pausesForMic($, r.s)) })
   if (!claimed.ok) {
     if (r.isClosed) return false
     if (claimed.code === 'mic') await giveWay($, r)

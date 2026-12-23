@@ -235,6 +235,27 @@ class ServiceTest(unittest.TestCase):
         finally:
             self.mic.unlink(missing_ok=True)
 
+    def test_a_reading_that_ignores_the_microphone_plays_on(self) -> None:
+        made = self.clip('A long sentence, read whatever records.')
+        self.ask('/v1/claim', {'owner': 'deaf', 'yields': False, 'ignores_mic': True})
+        _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'deaf'})
+        try:
+            time.sleep(0.8)  # the microphone would be seen off first
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'deaf'), 'done')
+            # Read automatically too, while it records.
+            self.ask('/v1/release', {'owner': 'deaf'})
+            self.assertTrue(self.ask('/v1/claim', {'owner': 'unheeding', 'yields': True, 'ignores_mic': True})[1]['granted'])
+            self.mic.unlink()
+            # The next claim is heard by its own rule, as is the same reading asked again.
+            self.ask('/v1/claim', {'owner': 'unheeding', 'yields': False})
+            _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'unheeding'})
+            time.sleep(0.8)
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'unheeding'), 'mic')
+        finally:
+            self.mic.unlink(missing_ok=True)
+
     def test_a_reading_with_the_microphone_off_plays_on(self) -> None:
         made = self.clip('A long sentence, with nobody recording.')
         self.ask('/v1/claim', {'owner': 'quiet', 'yields': False})

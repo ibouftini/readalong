@@ -27,7 +27,9 @@ in DIR/token, readable by the user alone):
     POST /v1/play           {clip | sound, owner, player?, overlay?} -> {play}, once it sounds
     POST /v1/wait           {play, seconds} -> {state}: playing, done, stopped, taken, mic or failed
     POST /v1/stop           {owner}: stops what `owner` is playing
-    POST /v1/claim          {owner, yields} -> {granted, reason?}: makes `owner` the reading that is heard
+    POST /v1/claim          {owner, yields, ignores_mic?} -> {granted, reason?}: makes `owner` the
+                            reading that is heard; asked again by the same one, it changes only
+                            whether it ignores the microphone
     POST /v1/release        {owner}: `owner` is no longer heard (paused, or over)
     POST /v1/session        {session, open}: a Claude Code session is open (said every 30 s), or closed
     POST /v1/shutdown       stops the service
@@ -35,7 +37,8 @@ in DIR/token, readable by the user alone):
 While a reading is heard, a program starting to record from a microphone (dictation in Claude
 Code, a call) stops it: its sound ends as `mic`, and it is refused from then on (code `mic`), so
 it does not talk into what is being recorded. One started while the microphone already records
-is read; an answer read automatically (`yields`) is not, with reason `mic`.
+is read; an answer read automatically (`yields`) is not, with reason `mic`. A reading claimed with
+`ignores_mic` is read whatever records.
 
 It says one short warm-up sentence to itself so the first real request is quick. It lives no
 longer than the Claude Code sessions that use it: each one says it is open every 30 seconds
@@ -222,6 +225,8 @@ class Voice:
         self.current: Play | None = None
         self.plays: OrderedDict[str, Play] = OrderedDict()
         self.owner: str | None = None
+        # Whether the reading heard is read whatever records.
+        self.ignores_mic = False
         self.seen = 0.0
         self.asking: dict[str, int] = {}
         self.broken: dict[str, float] = {}
@@ -236,12 +241,12 @@ class Voice:
             return True
         return self.asking.get(other, 0) > 0 or time.monotonic() - self.seen < STALE_S
 
-    def claim(self, owner: str, yields: bool) -> tuple[bool, str]:
+    def claim(self, owner: str, yields: bool, ignores_mic: bool = False) -> tuple[bool, str]:
         """
         Makes `owner` the reading heard; with `yields`, only when no other reading is (reason
-        `heard`) and no microphone records (reason `mic`).
+        `heard`) and no microphone records (reason `mic`), unless it `ignores_mic`.
         """
-        if yields and self.mic() is True:
+        if yields and not ignores_mic and self.mic() is True:
             return False, 'mic'
         with self.lock:
             if owner in self.hushed:
@@ -251,6 +256,7 @@ class Voice:
             if self.current is not None and self.current.owner != owner:
                 self._end(self.current, 'taken')
             self.owner = owner
+            self.ignores_mic = ignores_mic
             self.seen = time.monotonic()
             return True, ''
 
@@ -295,8 +301,8 @@ class Voice:
         was: bool | None = None
         while not stopped.wait(MIC_EVERY_S):
             with self.lock:
-                is_reading = self._is_reading()
-            if not is_reading:
+                is_watched = self._is_reading() and not self.ignores_mic
+            if not is_watched:
                 was = None
                 continue
             try:
@@ -1315,7 +1321,7 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
                 elif route == '/v1/claim':
                     if owner == '':
                         raise Refused(400, 'owner is missing')
-                    granted, reason = service.voice.claim(owner, body.get('yields') is True)
+                    granted, reason = service.voice.claim(owner, body.get('yields') is True, body.get('ignores_mic') is True)
                     self.answer(200, {'granted': granted, **({'reason': reason} if reason else {})})
                 elif route == '/v1/release':
                     service.voice.release(owner)

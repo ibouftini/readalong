@@ -4,7 +4,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
-import { setVoice } from './reader'
+import { iconSvg } from './icons'
+import { applyMicPause, setVoice } from './reader'
 import { COLORS, colorHex, colorSetting, hexColor, inkOn, isFollow, isHighlight, isUnread, isView, VOICES, voiceName } from './state'
 import type { Follow, Highlight, Settings, Unread, View } from './state'
 
@@ -15,6 +16,7 @@ type UI = ReturnType<EngineInterface['ui']['resolve']>
 const pickedSpeed = atom({ plugin: 'readalong', key: 'speed' } as const, null)
 const autoReadState = atom({ plugin: 'readalong', key: 'autoRead' } as const, null)
 const chimeState = atom({ plugin: 'readalong', key: 'chime' } as const, null)
+const micPauseState = atom({ plugin: 'readalong', key: 'micPause' } as const, null)
 const highlightState = atom({ plugin: 'readalong', key: 'highlight' } as const, null)
 const highlightColorState = atom({ plugin: 'readalong', key: 'highlightColor' } as const, null)
 const followState = atom({ plugin: 'readalong', key: 'follow' } as const, null)
@@ -29,6 +31,7 @@ type Kept = { value?: unknown; configured?: unknown } | undefined
 export type Now = {
   autoRead: boolean
   chime: boolean
+  micPause: boolean
   highlight: Highlight
   color: string
   follow: Follow
@@ -42,6 +45,7 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
   return {
     autoRead: (await read($, autoReadState)) ?? s.autoRead,
     chime: (await read($, chimeState)) ?? s.chime,
+    micPause: (await read($, micPauseState)) ?? s.micPause,
     highlight: (await read($, highlightState)) ?? s.highlight,
     color: (await read($, highlightColorState)) ?? s.highlightColor,
     follow: (await read($, followState)) ?? s.follow,
@@ -56,6 +60,7 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
 export async function restorePicks($: $, s: Settings) {
   const autoRead = (await $.store.get('autoRead')) as Kept
   const chime = (await $.store.get('chime')) as Kept
+  const micPause = (await $.store.get('micPause')) as Kept
   const highlight = (await $.store.get('highlight')) as Kept
   const color = (await $.store.get('highlightColor')) as Kept
   const follow = (await $.store.get('follow')) as Kept
@@ -64,6 +69,7 @@ export async function restorePicks($: $, s: Settings) {
   const voice = (await $.store.get('voice')) as Kept
   await update($, autoReadState, () => (typeof autoRead?.value === 'boolean' && autoRead.configured === s.autoRead ? autoRead.value : null))
   await update($, chimeState, () => (typeof chime?.value === 'boolean' && chime.configured === s.chime ? chime.value : null))
+  await update($, micPauseState, () => (typeof micPause?.value === 'boolean' && micPause.configured === s.micPause ? micPause.value : null))
   await update($, highlightState, () => (isHighlight(highlight?.value) && highlight.configured === s.highlight ? highlight.value : null))
   await update($, highlightColorState, () => {
     const kept = colorSetting(color?.value)
@@ -103,6 +109,7 @@ async function keptPick($: $, key: 'autoRead' | 'chime', configured: boolean): P
 export type Picks = {
   autoRead: (value: boolean) => Promise<void>
   chime: (value: boolean) => Promise<void>
+  micPause: (value: boolean) => Promise<void>
   highlight: (value: Highlight) => Promise<void>
   follow: (value: Follow) => Promise<void>
   unread: (value: Unread) => Promise<void>
@@ -124,6 +131,11 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
     chime: async value => {
       await update($, chimeState, () => value)
       await $.store.set('chime', { value, configured: s.chime })
+    },
+    micPause: async value => {
+      await update($, micPauseState, () => value)
+      await $.store.set('micPause', { value, configured: s.micPause })
+      await applyMicPause($)
     },
     highlight,
     follow: async value => {
@@ -172,7 +184,47 @@ export function litBy(highlight: Exclude<Highlight, 'off'>, color: string): Text
 const SWATCH_ROOM = ' '
 
 /**
- * The settings as rows, in two groups: what is read and by whom, and how it is shown. In the
+ * The greys of the Advanced section in the desktop app: its banner, and the fainter one behind an
+ * explanation. See-through, so they show on a light page and a dark one alike.
+ */
+const BANNER = '#80808033'
+const FAINT = '#8080801a'
+
+/**
+ * The settings few people need, folded away under a banner as wide as the menu, in the menu and
+ * the `/readalong` panel alike. A press anywhere on the banner opens and closes them; its arrow
+ * points right while they are folded, and down at them while they show.
+ *
+ * The editor draws a button's label in place of what it holds, so the label has the arrow too, and
+ * the banner is a box around the button rather than one inside it.
+ */
+export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElement[], isOpen: boolean, toggle: () => void): RenderElement {
+  const { Box, Button, Text } = ui
+  const isDesktop = surface === 'desktop'
+  const Svg = isDesktop && 'Svg' in ui ? ui.Svg : undefined
+  const arrow = isOpen ? '▾' : '▸'
+  return (
+    <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0} marginTop="xs">
+      <Box
+        flexDirection="column"
+        backgroundColor={isDesktop ? BANNER : 'userMessageBackground'}
+        {...(isDesktop ? { borderStyle: 'round', borderDimColor: true, padding: 0 } : {})}
+      >
+        <Button key="advanced:toggle" plain label={`${arrow} Advanced`} onPress={toggle}>
+          <Box flexDirection="row" alignItems="center" columnGap="xs" paddingX="sm" paddingY="xs">
+            {Svg === undefined ? <Text>{arrow}</Text> : <Svg source={iconSvg(isOpen ? 'chevron-down' : 'chevron-right')} alt=" " width={16} height={16} />}
+            <Text>Advanced</Text>
+          </Box>
+        </Button>
+      </Box>
+      {isOpen ? rows : null}
+    </Box>
+  )
+}
+
+/**
+ * The settings as rows, in three groups: what is read and by whom, how it is shown, and the
+ * advanced ones, which `advancedSection` folds away. In the
  * `/readalong` panel (`isPanel`) the voices say their accent, a field takes a colour's hex code,
  * and a sample sentence shows the highlight as it will look.
  */
@@ -183,7 +235,7 @@ export function settingsRows(
   picks: Picks,
   isPanel: boolean,
   say: (text: string) => void = () => undefined,
-): { reading: RenderElement[]; looks: RenderElement[] } {
+): { reading: RenderElement[]; looks: RenderElement[]; advanced: RenderElement[] } {
   const { Box, Button, Text, Input } = ui
 
   /** One row: its name, then a button per choice, the one in force marked. */
@@ -341,5 +393,42 @@ export function settingsRows(
       </Box>,
     )
   }
-  return { reading, looks }
+  /** An advanced setting: its row, and under it, set apart, what each choice does and when to want it. */
+  const explained = (key: string, setting: RenderElement, choices: ReadonlyArray<readonly [string, string]>): RenderElement => (
+    <Box key={`explained:${key}`} flexDirection="column" rowGap="xs">
+      {setting}
+      <Box
+        flexDirection="column"
+        rowGap="xs"
+        {...(surface === 'desktop' ? { backgroundColor: FAINT, borderStyle: 'round', borderDimColor: true, paddingX: 'sm', paddingY: 'xs' } : { paddingLeft: 2 })}
+      >
+        {choices.map(([word, why]) => (
+          <Text key={word} dimColor>
+            <Text weight="bold">{word}</Text>
+            {` ${why}`}
+          </Text>
+        ))}
+      </Box>
+    </Box>
+  )
+  const advanced = [
+    explained(
+      'micPause',
+      row(
+        'micPause',
+        'Microphone',
+        [
+          [true, 'Pause'],
+          [false, 'Ignore'],
+        ] as const,
+        now.micPause,
+        picks.micPause,
+      ),
+      [
+        ['Pause', 'stops the reading when an app starts using your microphone, so it does not talk over your dictation or a call. Press play to carry on.'],
+        ['Ignore', 'reads on, whatever is listening. Some apps, especially AI tools, start listening on their own: choose this if your readings keep pausing when you are not speaking.'],
+      ],
+    ),
+  ]
+  return { reading, looks, advanced }
 }
