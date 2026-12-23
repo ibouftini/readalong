@@ -20,7 +20,7 @@
   <a href="#install">Install</a> · <a href="#how-to-use-it">How to use it</a> · <a href="#languages">Languages</a> · <a href="#settings">Settings</a> · <a href="#what-runs-on-your-computer">What runs on your computer</a> · <a href="#if-something-goes-wrong">Help</a>
 </p>
 
-https://github.com/user-attachments/assets/cb51f644-f4d9-4d88-8f26-9f224cf0e8b2
+https://github.com/user-attachments/assets/76444693-7ebb-4487-913f-2472cd2c63d1
 
 ## Install
 
