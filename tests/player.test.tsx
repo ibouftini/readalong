@@ -1198,6 +1198,9 @@ test('each colour is a swatch of its colour alone, the one in force ringed', SLO
   expect(box?.props.backgroundColor).toBe('#277DA1')
   expect(box?.props.borderStyle).toBe('round')
   expect(box?.props.borderColor).toBe('background')
+  // One row high: in Claude Code's newer look, only a button in a box of a set height has no margin
+  // above and below it for the colour to fill.
+  expect(box?.props.height).toBe(1)
   expect(await ui.findAll({ type: 'Text', text: /^Blue$/ })).toEqual([])
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Yellow')
 

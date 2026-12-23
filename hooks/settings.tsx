@@ -233,6 +233,8 @@ export function settingsRows(
    * fills it to its border. The box is rounded, more than the button, so the colour stays inside
    * the button's rounded corners; its border, which it needs to be rounded, is drawn in the
    * panel's colour, or around the swatch in force in the text colour, a ring that marks it.
+   * It is given a height, one row: Claude Code's newer look puts a margin above and below a
+   * button, which the colour would fill too, except in a box whose height is set.
    *
    * Elsewhere the colour is a chip inside the button, beside its name. The one in force holds a
    * dot in an ink readable on it; every chip holds a dot, the rest drawn in the chip's own colour,
@@ -253,7 +255,7 @@ export function settingsRows(
       {swatches.map(([value, word, hex]) => {
         const isChosen = hex === nowHex
         return isEditor && !isPanel ? (
-          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} flexShrink={0}>
+          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} height={1} flexShrink={0}>
             <Button key={`color:${word}`} label={SWATCH_ROOM} dimColor onPress={() => void picks.color(value)} />
           </Box>
         ) : (
