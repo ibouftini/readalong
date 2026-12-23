@@ -594,6 +594,9 @@ class MacMic:
     """macOS's own account, through CoreAudio, of who records: what lights its orange dot."""
 
     SYSTEM = 1  # kAudioObjectSystemObject
+    # What listens for "Hey Siri". With that on, macOS opens the microphone for it whenever a sound
+    # plays, the readalong voice's own included, so it says nothing about anyone recording.
+    HEY_SIRI = 'com.apple.CoreSpeech'
 
     def __init__(self) -> None:
         import ctypes
@@ -611,6 +614,11 @@ class MacMic:
         get = self.audio.AudioObjectGetPropertyData
         get.restype = ctypes.c_int32
         get.argtypes = [ctypes.c_uint32, ctypes.POINTER(Address), ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+        self.text = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        self.text.CFStringGetCString.restype = ctypes.c_bool
+        self.text.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        self.text.CFRelease.restype = None
+        self.text.CFRelease.argtypes = [ctypes.c_void_p]
 
     def _get(self, target: int, selector: str, scope: str = 'glob') -> list[int] | None:
         """A property of `target` read as 32-bit numbers; None when it has none."""
@@ -626,11 +634,26 @@ class MacMic:
             return None
         return list(data)[: size.value // 4]
 
+    def _bundle(self, program: int) -> str:
+        """The bundle identifier of a program CoreAudio knows, such as us.zoom.xos; '' when it has none."""
+        c = self.ctypes
+        address = self.Address(fourcc('pbid'), fourcc('glob'), 0)
+        string = c.c_void_p()
+        size = c.c_uint32(c.sizeof(string))
+        if self.audio.AudioObjectGetPropertyData(program, c.byref(address), 0, None, c.byref(size), c.byref(string)) != 0 or not string.value:
+            return ''
+        try:
+            text = c.create_string_buffer(512)
+            utf8 = 0x08000100  # kCFStringEncodingUTF8
+            return text.value.decode() if self.text.CFStringGetCString(string, text, len(text), utf8) else ''
+        finally:
+            self.text.CFRelease(string)
+
     def is_live(self) -> bool | None:
         # macOS 14.2 and later: each program's audio, and whether it is taking input now.
         programs = self._get(self.SYSTEM, 'prs#')
         if programs is not None:
-            return any(self._get(program, 'piri') == [1] for program in programs)
+            return any(self._get(program, 'piri') == [1] and self._bundle(program) != self.HEY_SIRI for program in programs)
         # Before: whether the microphone itself runs, unless it also plays (a headset that is one
         # device), as the readalong voice would then run it.
         device = self._get(self.SYSTEM, 'dIn ')

@@ -266,6 +266,26 @@ class MicCheckTest(unittest.TestCase):
         idle['info']['state'] = 'suspended'
         self.assertFalse(serve.is_recording(idle))
 
+    def test_hey_siri_listening_on_a_mac_is_not_a_recording(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        # Each program CoreAudio knows, by its number: its bundle identifier, and whether it takes input.
+        programs = {11: ['com.apple.CoreSpeech', 1], 12: ['us.zoom.xos', 0], 13: ['', 0]}
+        mac = object.__new__(serve.MacMic)  # without CoreAudio, so on any system
+        mac._get = lambda target, selector, scope='glob': list(programs) if selector == 'prs#' else [programs[target][1]]
+        mac._bundle = lambda program: programs[program][0]
+        self.assertFalse(mac.is_live())
+        # A call, with "Hey Siri" listening or not, and a program with no bundle, as a command-line one.
+        programs[12][1] = 1
+        self.assertTrue(mac.is_live())
+        programs[11][1] = 0
+        self.assertTrue(mac.is_live())
+        programs[12][1], programs[13][1] = 0, 1
+        self.assertTrue(mac.is_live())
+
     def test_this_system_can_be_asked_whether_a_microphone_records(self) -> None:
         sys.path.insert(0, str(HERE))
         try:

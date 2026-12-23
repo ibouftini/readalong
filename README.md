@@ -137,7 +137,8 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   are read by their text.
 - **Microphone.** Sending a message stops the reading. So does any program that starts using your
   microphone, for dictation or a call. An answer that finishes during that time is not read
-  automatically, but its play button still works.
+  automatically, but its play button still works. On a Mac, Siri listening for "Hey Siri" does not
+  count.
 - **Several sessions.** If Claude Code is open in several projects, two answers are never read over
   each other. An answer that finishes during another reading only plays its chime.
 
