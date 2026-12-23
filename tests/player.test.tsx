@@ -447,7 +447,7 @@ test('a reading that another session takes the voice from holds still, and resum
   await ui.unmount()
 })
 
-test('a microphone that starts recording stops the reading, with no toast', SLOW, async ($, on) => {
+test('a reading that a microphone stops holds still, with no toast, and resumes where it was', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -458,16 +458,46 @@ test('a microphone that starts recording stops the reading, with no toast', SLOW
 
   host.setMic(true)
   await clock.settle()
-  expect(await isIdle(ui)).toBe(true)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(await litColour(ui, S2)).toBe(YELLOW)
   await clock.advance(5000)
   expect(host.played).toHaveLength(2)
   expect(host.toasts).toEqual([])
-  expect(host.listed.at(-1)).toBe('release')
 
-  // Pressed while the microphone records, as during a call, it reads.
+  // Pressed while the microphone records, as during a call, it reads on from there.
   await ui.press({ key: 'read' })
   await clock.advance(10)
-  expect(host.played.at(-1)).toBe(heard(S1))
+  expect(host.played).toHaveLength(3)
+  expect(host.played.at(-1)).toBe(heard(S2))
+  await clock.advance(1000)
+  expect(host.played.at(-1)).toBe(heard(S3))
+  await ui.press({ key: 'stop' })
+  await ui.unmount()
+})
+
+test('a microphone that starts while a new speed is made keeps the place and the speed', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { synthMs: 300 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await ui.press({ key: 'read' })
+  await clock.advance(1400)
+  expect(host.played).toEqual([heard(S1), heard(S2)])
+
+  // Nothing sounds while the sentence is made again, and the service refuses it once it is.
+  await ui.press({ key: 'faster' })
+  host.setMic(true)
+  await clock.advance(1000)
+  expect(host.played).toHaveLength(2)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(await litColour(ui, S2)).toBe(YELLOW)
+
+  await ui.press({ key: 'read' })
+  await clock.advance(10)
+  expect(host.played).toHaveLength(3)
+  expect(host.played.at(-1)).toContain('Second one follows!')
+  expect(host.played.at(-1)).not.toBe(heard(S2))
+  expect(host.toasts).toEqual([])
   await ui.press({ key: 'stop' })
   await ui.unmount()
 })

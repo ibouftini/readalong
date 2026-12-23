@@ -17,7 +17,8 @@
 // Every session's sound goes through the one service, which also decides which reading is heard:
 // a reading claims the voice before it plays, and one claimed by another session takes it over.
 // The service also stops the reading heard when a program starts to record from a microphone,
-// as for dictation, so the voice does not talk into it; the reading then ends, as a stop ends it.
+// as for dictation, so the voice does not talk into it; the reading then holds still where it was,
+// as a pause does, to go on from there.
 //
 // `$` is handed to every function rather than kept in the run: the engine reads each call on it
 // where it is spelled.
@@ -359,7 +360,7 @@ async function loop($: $, r: Run) {
       r.word = null
       if (token !== r.token || r.isClosed || played === 'cancelled') continue
       if (played === 'taken') return void (await yieldTo($, r))
-      if (played === 'mic') return void (await close($, r))
+      if (played === 'mic') return void (await giveWay($, r))
       if (played !== 'done') return void (await fail($, r, played.error))
       r.index += 1
     }
@@ -397,7 +398,7 @@ async function claim($: $, r: Run): Promise<boolean> {
   const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false })
   if (!claimed.ok) {
     if (r.isClosed) return false
-    if (claimed.code === 'mic') await close($, r)
+    if (claimed.code === 'mic') await giveWay($, r)
     else await fail($, r, claimed.error)
     return false
   }
@@ -452,6 +453,17 @@ async function yieldTo($: $, r: Run) {
   r.isClaimed = false
   r.phase = 'paused'
   await publish($, r)
+}
+
+/**
+ * A microphone started recording: the reading holds still where it was, to resume from there. The
+ * service refuses its name from then on, so it goes on under a new one. A voice saying hello,
+ * which no reply shows a player for, ends instead.
+ */
+async function giveWay($: $, r: Run) {
+  if (r.id === HELLO) return close($, r)
+  r.owner = crypto.randomUUID()
+  await yieldTo($, r)
 }
 
 /**
