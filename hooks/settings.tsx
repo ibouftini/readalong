@@ -180,8 +180,31 @@ export function litBy(highlight: Exclude<Highlight, 'off'>, color: string): Text
   return { underline: true, color: hex }
 }
 
-/** What a colour swatch's own label holds in the editor: half as much room, a square of colour. */
-const SWATCH_ROOM = ' '
+/**
+ * A transparent pixel. The editor makes a box that holds a drawn picture a positioned one, which
+ * stacks above any box that is not; one beside each button or clear area lifts it over its icon.
+ */
+export const LIFT = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill-opacity="0"/></svg>'
+
+/** How wide a control or a colour is in the editor, in `ch`: the box round a clear area, whatever the size of its text. */
+export const CONTROL_WIDTH = 4.2
+
+/** What a clear area holds: more unbreakable blanks than any box round one is wide. */
+const BLANKS = '\u00a0'.repeat(60)
+
+/**
+ * A clear area to click in the editor, for a box of a set width, one row high, that cuts off what spills: laid over
+ * an icon or a colour, it leaves it in sight.
+ *
+ * A Button would not: Claude Code's newer look fills one with an opaque grey while the mouse is
+ * over it, and a button holds plain text only, so whatever is drawn beneath it goes blank. A link
+ * in Markdown is as clickable, by mouse and keyboard, and is never filled. Its text is
+ * blanks, and it is a heading, whose taller line puts the link's underline below the row, out of sight.
+ * The editor shows the link's address while the mouse rests on it, so the address is the name.
+ */
+export function clickArea({ Markdown }: UI, key: string, name: string, onPress: () => void): RenderElement {
+  return <Markdown key={key} text={`# [${BLANKS}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
+}
 
 /**
  * The greys of the Advanced section in the desktop app: its banner, and the fainter one behind an
@@ -196,23 +219,43 @@ const FAINT = '#8080801a'
  * while they show.
  *
  * The editor draws a button's label in place of what it holds, so the label has the arrow too. Its
- * button is only as wide as that label, so there the banner is left out: the grey beside the
- * button would look like part of it and do nothing.
+ * button is only as wide as that label, so there the banner is left out, as the grey beside the
+ * button would look like part of it and do nothing: an icon and the name, with a clear area to
+ * click over them (`clickArea`).
  */
 export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElement[], isOpen: boolean, toggle: () => void): RenderElement {
   const { Box, Button, Text } = ui
   const isDesktop = surface === 'desktop'
   const Svg = isDesktop && 'Svg' in ui ? ui.Svg : undefined
   const arrow = isOpen ? '▾' : '▸'
+  if (surface === 'vscode' && 'Svg' in ui) {
+    return (
+      <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0}>
+        <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
+          <Box width={0} flexShrink={0}>
+            <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} alignItems="center" columnGap={0.5}>
+              <ui.Svg source={iconSvg(isOpen ? 'chevron-down' : 'chevron-right')} alt=" " width={16} height={16} />
+              <Text>Advanced</Text>
+            </Box>
+          </Box>
+          <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
+            <Box width={12} height={1} flexShrink={0} overflow="hidden">
+              {clickArea(ui, 'advanced:toggle', isOpen ? 'Hide the advanced settings' : 'Show the advanced settings', toggle)}
+            </Box>
+            <ui.Svg source={LIFT} alt=" " width={1} height={1} />
+          </Box>
+        </Box>
+        {isOpen ? rows : null}
+      </Box>
+    )
+  }
   return (
     <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0} marginTop="xs">
       <Box
         flexDirection="column"
         {...(isDesktop
           ? { backgroundColor: BANNER, borderStyle: 'round', borderDimColor: true, padding: 0 }
-          : surface === 'vscode'
-            ? {}
-            : { backgroundColor: 'userMessageBackground' })}
+          : { backgroundColor: 'userMessageBackground' })}
       >
         <Button key="advanced:toggle" plain label={`${arrow} Advanced`} onPress={toggle}>
           <Box flexDirection="row" alignItems="center" columnGap="xs" paddingX="sm" paddingY="xs">
@@ -282,15 +325,9 @@ export function settingsRows(
    * The colour row: a swatch per colour. A `#RRGGBB` set in /config or the panel that no swatch
    * matches is offered as one more swatch, at the end.
    *
-   * In the editor a swatch is its colour and nothing else. The editor draws a button with
-   * padding inside its border, and its label in place of what it holds, so a colour held inside
-   * would fill only its middle. So the button's label is blank, and the colour is the background
-   * of a box drawn just the button's size, under it: a dim button is see-through, so the colour
-   * fills it to its border. The box is rounded, more than the button, so the colour stays inside
-   * the button's rounded corners; its border, which it needs to be rounded, is drawn in the
+   * In the editor a swatch is its colour and nothing else: a box of that colour, with a clear
+   * area to click over it (`clickArea`). Its border, which it needs to be rounded, is drawn in the
    * panel's colour, or around the swatch in force in the text colour, a ring that marks it.
-   * It is given a height, one row: Claude Code's newer look puts a margin above and below a
-   * button, which the colour would fill too, except in a box whose height is set.
    *
    * Elsewhere the colour is a chip inside the button, beside its name. The one in force holds a
    * dot in an ink readable on it; every chip holds a dot, the rest drawn in the chip's own colour,
@@ -311,8 +348,8 @@ export function settingsRows(
       {swatches.map(([value, word, hex]) => {
         const isChosen = hex === nowHex
         return isEditor && !isPanel ? (
-          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} height={1} flexShrink={0}>
-            <Button key={`color:${word}`} label={SWATCH_ROOM} dimColor onPress={() => void picks.color(value)} />
+          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} width={CONTROL_WIDTH} height={1} flexShrink={0} overflow="hidden">
+            {clickArea(ui, `color:${word}`, word, () => void picks.color(value))}
           </Box>
         ) : (
           <Button key={`color:${word}`} label={word} dimColor={!isChosen} onPress={() => void picks.color(value)}>

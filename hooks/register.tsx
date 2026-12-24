@@ -9,7 +9,7 @@ import { isSpoken, languageOf } from './language'
 import type { Language } from './language'
 import { isReading, reset, restoreSpeed, sentenceNow, setSpeed, start, step, stop, toggle } from './reader'
 import { ensureUp, hasOwnServer, sayOpen, stopVoice, voiceStatus, warmUp } from './service'
-import { advancedSection, autoReadNow, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
+import { CONTROL_WIDTH, advancedSection, autoReadNow, clickArea, LIFT, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
 import { settingsFrom, speedLabel, speedsWith } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
@@ -35,17 +35,13 @@ const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', 
 /** What an icon button's own label holds: room for its icon, which is drawn beneath it. */
 const ROOM = ' '
 
-/**
- * A transparent pixel. The editor makes a box that holds a drawn picture a positioned one, which
- * stacks above any box that is not; one beside each button lifts the button over its icon.
- */
-const LIFT = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill-opacity="0"/></svg>'
-
 /** The icon's size in pixels, and how far in from the button's left edge it starts, in `ch`. */
 const ICON = 14
 // The editor's button is 8px of padding, a 1px border and the 1em label each side of the icon;
 // at its 13px font that leaves (2 + 16 + 13 - 14) / 2 = 8.5px, about 1.15ch, either side.
 const ICON_INSET = 1.15
+// In the editor's controls: `CONTROL_WIDTH` between two 1px borders, a `ch` being about 7.3px.
+const EDITOR_INSET = (CONTROL_WIDTH + (2 - ICON) / 7.3) / 2
 
 /** Each control: its Lucide icon, the name a screen reader says, and its label where there are no icons. */
 const CONTROLS = {
@@ -321,9 +317,10 @@ export const register: Register = (on, options) => {
     }
 
     /**
-     * A control: in the editor, a Lucide icon with a blank button over it; elsewhere a word.
+     * A control: a Lucide icon, in the editor with a clear area to click over it (`clickArea`) and
+     * in the desktop app a blank button; elsewhere a word.
      *
-     * A button holds text only, so the icon is drawn under it: in a box of no width just before
+     * Neither can hold the icon, so it is drawn under it: in a box of no width just before
      * the button, it spills into the button's place, centred by its padding (the editor has no
      * positions and no negative margins). The editor makes a box that holds a drawn picture a
      * positioned one, stacked above the button; a transparent pixel in the button's own box
@@ -337,18 +334,28 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
           <Box width={0} flexShrink={0}>
-            <Box flexShrink={0} paddingLeft={ICON_INSET}>
+            <Box flexShrink={0} paddingLeft={e.surface === 'vscode' ? EDITOR_INSET : ICON_INSET}>
               <Svg source={source} alt={name} width={ICON} height={ICON} />
             </Box>
           </Box>
           <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
-            <Button key={key} dimColor label={ROOM} onPress={onPress} />
+            {e.surface === 'vscode' ? (
+              <Box borderStyle="round" borderDimColor width={CONTROL_WIDTH} height={1} flexShrink={0} overflow="hidden">
+                {clickArea(ui, key, name, onPress)}
+              </Box>
+            ) : (
+              <Button key={key} dimColor label={ROOM} onPress={onPress} />
+            )}
             {/* A space, not "": where the editor cannot draw, an empty alt shows its own notice. */}
             <Svg source={LIFT} alt=" " width={1} height={1} />
           </Box>
         </Box>
       )
     }
+
+    // A little air under the controls and the menu in the editor, whose clear areas have no margin of
+    // their own. A terminal has whole rows only, and the desktop app's buttons bring theirs.
+    const airBelow = e.surface === 'vscode' ? { marginBottom: 0.4 } : {}
 
     // The settings menu, opened under this reply by its gear; one reply's at a time.
     const isMenuOpen = (await read($, menuFor)) === e.requestId
@@ -358,7 +365,7 @@ export const register: Register = (on, options) => {
     const rows = isMenuOpen ? settingsRows(ui, e.surface, now, picksFor($, s, now), false) : null
     const menu =
       rows === null ? null : (
-        <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1} marginTop={1} rowGap={1}>
+        <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1} marginTop={1} rowGap={1} {...airBelow}>
           <Box flexDirection="row" flexWrap="wrap" columnGap={4} rowGap={1}>
             <Box flexDirection="column" rowGap={1} minWidth={26}>
               {rows.reading}
@@ -391,7 +398,7 @@ export const register: Register = (on, options) => {
     if (playing === null || !owns(playing.id) || playing.mark !== mark) {
       return (
         <Box flexDirection="column">
-          <Box flexDirection="row" alignItems="center" columnGap={1}>
+          <Box flexDirection="row" alignItems="center" columnGap={1} {...airBelow}>
             {control('read', 'read', () => void begin())}
             {control('settings', 'settings', toggleMenu)}
           </Box>
@@ -425,7 +432,7 @@ export const register: Register = (on, options) => {
     const gap = 1
 
     const controls = (
-      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={3}>
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={3} rowGap={isTerminal ? 0 : 0.4} {...airBelow}>
         <Box flexDirection="row" alignItems="center" columnGap={gap}>
           {control('previous', 'previous', () => void step($, -1))}
           {control('read', isBusy ? 'loading' : playing.phase === 'paused' ? 'resume' : 'pause', playOrPause, spinnerFrame)}
