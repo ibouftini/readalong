@@ -28,8 +28,9 @@ in DIR/token, readable by the user alone):
     POST /v1/wait           {play, seconds} -> {state}: playing, done, stopped, taken, mic or failed
     POST /v1/stop           {owner}: stops what `owner` is playing
     POST /v1/claim          {owner, yields, ignores_mic?} -> {granted, reason?}: makes `owner` the
-                            reading that is heard; asked again by the same one, it changes only
-                            whether it ignores the microphone
+                            reading that is heard
+    POST /v1/mic            {owner, ignores_mic}: whether `owner`, if it is the reading heard,
+                            ignores the microphone from now on; it never takes the voice
     POST /v1/release        {owner}: `owner` is no longer heard (paused, or over)
     POST /v1/session        {session, open}: a Claude Code session is open (said every 30 s), or closed
     POST /v1/shutdown       stops the service
@@ -260,6 +261,12 @@ class Voice:
             self.seen = time.monotonic()
             return True, ''
 
+    def heed_mic(self, owner: str, ignores_mic: bool) -> None:
+        """Whether `owner` ignores the microphone from now on; nothing when it is not the reading heard."""
+        with self.lock:
+            if self.owner == owner:
+                self.ignores_mic = ignores_mic
+
     def release(self, owner: str) -> None:
         with self.lock:
             if self.current is not None and self.current.owner == owner:
@@ -319,6 +326,10 @@ class Voice:
     def hush(self) -> None:
         """A microphone started recording: the reading heard stops, and may not sound again."""
         with self.lock:
+            # Looking at the microphone takes a moment (seconds, from WSL), in which the reading
+            # heard may have been told to ignore it.
+            if self.ignores_mic:
+                return
             owners = {self.owner, self.current.owner if self.current is not None else None} - {None}
             if self.current is not None:
                 self._end(self.current, 'mic')
@@ -1323,6 +1334,9 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
                         raise Refused(400, 'owner is missing')
                     granted, reason = service.voice.claim(owner, body.get('yields') is True, body.get('ignores_mic') is True)
                     self.answer(200, {'granted': granted, **({'reason': reason} if reason else {})})
+                elif route == '/v1/mic':
+                    service.voice.heed_mic(owner, body.get('ignores_mic') is True)
+                    self.answer(200, {})
                 elif route == '/v1/release':
                     service.voice.release(owner)
                     self.answer(200, {})

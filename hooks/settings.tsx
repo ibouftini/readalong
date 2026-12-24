@@ -135,7 +135,7 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
     micPause: async value => {
       await update($, micPauseState, () => value)
       await $.store.set('micPause', { value, configured: s.micPause })
-      await applyMicPause($)
+      await applyMicPause($, value)
     },
     highlight,
     follow: async value => {
@@ -192,11 +192,12 @@ const FAINT = '#8080801a'
 
 /**
  * The settings few people need, folded away under a banner as wide as the menu, in the menu and
- * the `/readalong` panel alike. A press anywhere on the banner opens and closes them; its arrow
- * points right while they are folded, and down at them while they show.
+ * the `/readalong` panel alike. Its arrow points right while they are folded, and down at them
+ * while they show.
  *
- * The editor draws a button's label in place of what it holds, so the label has the arrow too, and
- * the banner is a box around the button rather than one inside it.
+ * The editor draws a button's label in place of what it holds, so the label has the arrow too. Its
+ * button is only as wide as that label, so there the banner is left out: the grey beside the
+ * button would look like part of it and do nothing.
  */
 export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElement[], isOpen: boolean, toggle: () => void): RenderElement {
   const { Box, Button, Text } = ui
@@ -207,8 +208,11 @@ export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElem
     <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0} marginTop="xs">
       <Box
         flexDirection="column"
-        backgroundColor={isDesktop ? BANNER : 'userMessageBackground'}
-        {...(isDesktop ? { borderStyle: 'round', borderDimColor: true, padding: 0 } : {})}
+        {...(isDesktop
+          ? { backgroundColor: BANNER, borderStyle: 'round', borderDimColor: true, padding: 0 }
+          : surface === 'vscode'
+            ? {}
+            : { backgroundColor: 'userMessageBackground' })}
       >
         <Button key="advanced:toggle" plain label={`${arrow} Advanced`} onPress={toggle}>
           <Box flexDirection="row" alignItems="center" columnGap="xs" paddingX="sm" paddingY="xs">

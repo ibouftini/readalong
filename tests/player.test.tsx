@@ -250,6 +250,10 @@ function fakeMachine(
       isMicIgnored = body.ignores_mic === true
       return json({ granted: true })
     }
+    if (route === '/v1/mic') {
+      if (heardOwner === owner) isMicIgnored = body.ignores_mic === true
+      return json({})
+    }
     if (route === '/v1/release') {
       host.listed.push('release')
       if (current !== null && current.owner === owner) finish(current, 'stopped')
@@ -561,6 +565,20 @@ test('the Advanced banner has an arrow that turns as it opens: an icon in the de
   }
 })
 
+test('the Advanced button has no grey strip beside it in the editor, where only the button can be pressed', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...reply(), surface })
+    await ui.press({ key: 'settings' })
+    const banner = (await ui.findAll({ type: 'Box' })).filter(box => box.text.includes('Advanced')).at(-2)
+    expect(banner?.props.backgroundColor === undefined).toBe(surface === 'vscode')
+    await ui.press({ key: 'settings' })
+    await ui.unmount()
+  }
+})
+
 test('with the microphone ignored, picked while reading, the reading goes on; it is remembered', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
@@ -600,6 +618,29 @@ test('with the microphone ignored, picked while reading, the reading goes on; it
   host.setMic(true)
   await clock.settle()
   expect(await toggleShows(ui)).toBe('Resume')
+  await ui.press({ key: 'stop' })
+  await ui.unmount()
+})
+
+test('picking what the microphone does never takes the voice back from another session', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { synthMs: 300 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await ui.press({ key: 'read' })
+  await clock.advance(1400)
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'advanced:toggle' })
+  // Another session is heard while this one makes its sentence again, and has not learned of it yet.
+  await ui.press({ key: 'faster' })
+  host.takeOver()
+  const claims = host.listed.length
+  await ui.press({ key: 'micPause:Ignore' })
+  await clock.advance(1000)
+  expect(host.listed).toHaveLength(claims)
+  expect(host.played).toHaveLength(2)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(host.toasts).toEqual([])
   await ui.press({ key: 'stop' })
   await ui.unmount()
 })

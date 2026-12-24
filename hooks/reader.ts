@@ -278,10 +278,14 @@ export async function setVoice($: $, s: Settings, voice: string, hello: string, 
   await restartSentence($, r)
 }
 
-/** Has the reading heard now, if any, pause for the microphone or ignore it, as just picked: the voice takes it from a claim. */
-export async function applyMicPause($: $) {
+/**
+ * Has the reading heard now, if any, pause for the microphone or ignore it, as just picked. Asked
+ * on its own rather than by claiming again: another session may have taken the voice meanwhile,
+ * and a pick must not take it back, nor end the reading when the service does not answer.
+ */
+export async function applyMicPause($: $, isPausing: boolean) {
   const r = run
-  if (r !== null && r.isClaimed) await claim($, r)
+  if (r !== null && r.isClaimed) await call($, '/v1/mic', { owner: r.owner, ignores_mic: !isPausing })
 }
 
 /**

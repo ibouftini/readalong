@@ -256,6 +256,56 @@ class ServiceTest(unittest.TestCase):
         finally:
             self.mic.unlink(missing_ok=True)
 
+    def test_what_the_microphone_does_is_changed_without_taking_the_voice(self) -> None:
+        made = self.clip('A long sentence, another session\'s.')
+        self.ask('/v1/claim', {'owner': 'first', 'yields': False})
+        self.ask('/v1/claim', {'owner': 'second', 'yields': False})
+        _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'second'})
+        try:
+            # Said by a reading no longer heard, it changes nothing for the one that is.
+            self.assertEqual(self.ask('/v1/mic', {'owner': 'first', 'ignores_mic': True}), (200, {}))
+            time.sleep(0.8)
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'second'), 'mic')
+            self.mic.unlink()
+            # Said by the one heard, it holds from then on, and the sentence being said goes on.
+            self.ask('/v1/claim', {'owner': 'third', 'yields': False})
+            _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'third'})
+            time.sleep(0.8)
+            self.assertEqual(self.ask('/v1/mic', {'owner': 'third', 'ignores_mic': True}), (200, {}))
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'third'), 'done')
+            self.ask('/v1/release', {'owner': 'third'})
+        finally:
+            self.mic.unlink(missing_ok=True)
+
+    def test_a_look_at_the_microphone_under_way_does_not_stop_a_reading_that_ignores_it(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        looks = 0
+
+        def mic() -> bool:
+            # The second look is slow, as Windows' is from WSL: the reading starts to ignore it meanwhile.
+            nonlocal looks
+            looks += 1
+            if looks == 2:
+                voice.claim('reader', False, True)
+            return looks >= 2
+
+        voice, stopped = serve.Voice(mic), threading.Event()
+        voice.claim('reader', False)
+        with unittest.mock.patch.object(serve, 'MIC_EVERY_S', 0.01):
+            watch = threading.Thread(target=voice.watch_mic, args=(stopped,), daemon=True)
+            watch.start()
+            time.sleep(0.3)
+            stopped.set()
+            watch.join(5)
+        self.assertEqual(looks, 2)
+        self.assertEqual(voice.claim('reader', False, True), (True, ''))
+
     def test_a_reading_with_the_microphone_off_plays_on(self) -> None:
         made = self.clip('A long sentence, with nobody recording.')
         self.ask('/v1/claim', {'owner': 'quiet', 'yields': False})
