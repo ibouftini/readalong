@@ -122,6 +122,8 @@ export type Settings = {
   player: (typeof PLAYERS)[number]
   autoRead: boolean
   chime: boolean
+  /** Whether a program starting to record from a microphone pauses the reading. */
+  micPause: boolean
 }
 
 /** The speeds the player offers, with the configured one added when it is not among them. */
@@ -166,6 +168,7 @@ export function settingsFrom(options: PluginOptions): Settings {
     player: pick('player', PLAYERS, 'auto'),
     autoRead: bool('autoRead', false),
     chime: bool('chime', true),
+    micPause: bool('micPause', true),
   }
 }
 

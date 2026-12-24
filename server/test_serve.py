@@ -235,6 +235,27 @@ class ServiceTest(unittest.TestCase):
         finally:
             self.mic.unlink(missing_ok=True)
 
+    def test_a_reading_that_ignores_the_microphone_plays_on(self) -> None:
+        made = self.clip('A long sentence, read whatever records.')
+        self.ask('/v1/claim', {'owner': 'deaf', 'yields': False, 'ignores_mic': True})
+        _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'deaf'})
+        try:
+            time.sleep(0.8)  # the microphone would be seen off first
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'deaf'), 'done')
+            # Read automatically too, while it records.
+            self.ask('/v1/release', {'owner': 'deaf'})
+            self.assertTrue(self.ask('/v1/claim', {'owner': 'unheeding', 'yields': True, 'ignores_mic': True})[1]['granted'])
+            self.mic.unlink()
+            # The next claim is heard by its own rule, as is the same reading asked again.
+            self.ask('/v1/claim', {'owner': 'unheeding', 'yields': False})
+            _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'unheeding'})
+            time.sleep(0.8)
+            self.mic.touch()
+            self.assertEqual(self.wait(play['play'], 'unheeding'), 'mic')
+        finally:
+            self.mic.unlink(missing_ok=True)
+
     def test_a_reading_with_the_microphone_off_plays_on(self) -> None:
         made = self.clip('A long sentence, with nobody recording.')
         self.ask('/v1/claim', {'owner': 'quiet', 'yields': False})
@@ -265,6 +286,26 @@ class MicCheckTest(unittest.TestCase):
         idle = node('Stream/Input/Audio')
         idle['info']['state'] = 'suspended'
         self.assertFalse(serve.is_recording(idle))
+
+    def test_hey_siri_listening_on_a_mac_is_not_a_recording(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        # Each program CoreAudio knows, by its number: its bundle identifier, and whether it takes input.
+        programs = {11: ['com.apple.CoreSpeech', 1], 12: ['us.zoom.xos', 0], 13: ['', 0]}
+        mac = object.__new__(serve.MacMic)  # without CoreAudio, so on any system
+        mac._get = lambda target, selector, scope='glob': list(programs) if selector == 'prs#' else [programs[target][1]]
+        mac._bundle = lambda program: programs[program][0]
+        self.assertFalse(mac.is_live())
+        # A call, with "Hey Siri" listening or not, and a program with no bundle, as a command-line one.
+        programs[12][1] = 1
+        self.assertTrue(mac.is_live())
+        programs[11][1] = 0
+        self.assertTrue(mac.is_live())
+        programs[12][1], programs[13][1] = 0, 1
+        self.assertTrue(mac.is_live())
 
     def test_this_system_can_be_asked_whether_a_microphone_records(self) -> None:
         sys.path.insert(0, str(HERE))

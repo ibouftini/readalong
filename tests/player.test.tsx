@@ -1,6 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { MockClock } from 'claude-code/testing'
 
+import { iconSvg } from '../hooks/icons'
+import type { IconName } from '../hooks/icons'
+
 // Three sentences, then code that is never read.
 const TEXT = 'First sentence here. Second one follows!\n\n- A list item.\n\n```\nls -la\n```'
 const S1 = 'First sentence here.'
@@ -126,6 +129,8 @@ function fakeMachine(
   let heardOwner: string | null = options.otherHeard === true ? 'another-session' : null
   let count = 0
   let isMicOn = false
+  /** Whether the reading heard asked for the microphone to be ignored. */
+  let isMicIgnored = false
   /** The clips the service holds: those made since it last started. */
   const clips = new Set<string>()
   /** The readings a microphone stopped, which the service refuses from then on. */
@@ -161,7 +166,7 @@ function fakeMachine(
       heardOwner = null
     },
     setMic: isOn => {
-      if (isOn && !isMicOn) {
+      if (isOn && !isMicOn && !isMicIgnored) {
         if (heardOwner !== null) hushed.add(heardOwner)
         if (current !== null) {
           hushed.add(current.owner)
@@ -238,10 +243,11 @@ function fakeMachine(
     if (route === '/v1/claim') {
       host.listed.push(`claim:${body.yields === true ? 'yield' : 'take'}`)
       if (hushed.has(owner)) return json({ error: 'a microphone started recording, which stopped this reading', code: 'mic' }, 409)
-      if (body.yields === true && isMicOn) return json({ granted: false, reason: 'mic' })
+      if (body.yields === true && isMicOn && body.ignores_mic !== true) return json({ granted: false, reason: 'mic' })
       if (body.yields === true && heardOwner !== null && heardOwner !== owner) return json({ granted: false })
       if (current !== null && current.owner !== owner) finish(current, 'taken')
       heardOwner = owner
+      isMicIgnored = body.ignores_mic === true
       return json({ granted: true })
     }
     if (route === '/v1/release') {
@@ -447,7 +453,7 @@ test('a reading that another session takes the voice from holds still, and resum
   await ui.unmount()
 })
 
-test('a microphone that starts recording stops the reading, with no toast', SLOW, async ($, on) => {
+test('a reading that a microphone stops holds still, with no toast, and resumes where it was', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -458,16 +464,156 @@ test('a microphone that starts recording stops the reading, with no toast', SLOW
 
   host.setMic(true)
   await clock.settle()
-  expect(await isIdle(ui)).toBe(true)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(await litColour(ui, S2)).toBe(YELLOW)
   await clock.advance(5000)
   expect(host.played).toHaveLength(2)
   expect(host.toasts).toEqual([])
-  expect(host.listed.at(-1)).toBe('release')
 
-  // Pressed while the microphone records, as during a call, it reads.
+  // Pressed while the microphone records, as during a call, it reads on from there.
   await ui.press({ key: 'read' })
   await clock.advance(10)
-  expect(host.played.at(-1)).toBe(heard(S1))
+  expect(host.played).toHaveLength(3)
+  expect(host.played.at(-1)).toBe(heard(S2))
+  await clock.advance(1000)
+  expect(host.played.at(-1)).toBe(heard(S3))
+  await ui.press({ key: 'stop' })
+  await ui.unmount()
+})
+
+test('a microphone that starts while a new speed is made keeps the place and the speed', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { synthMs: 300 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await ui.press({ key: 'read' })
+  await clock.advance(1400)
+  expect(host.played).toEqual([heard(S1), heard(S2)])
+
+  // Nothing sounds while the sentence is made again, and the service refuses it once it is.
+  await ui.press({ key: 'faster' })
+  host.setMic(true)
+  await clock.advance(1000)
+  expect(host.played).toHaveLength(2)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(await litColour(ui, S2)).toBe(YELLOW)
+
+  await ui.press({ key: 'read' })
+  await clock.advance(10)
+  expect(host.played).toHaveLength(3)
+  expect(host.played.at(-1)).toContain('Second one follows!')
+  expect(host.played.at(-1)).not.toBe(heard(S2))
+  expect(host.toasts).toEqual([])
+  await ui.press({ key: 'stop' })
+  await ui.unmount()
+})
+
+test('the advanced settings are folded away until asked for, in the menu and the panel', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'desktop' })
+  await ui.press({ key: 'settings' })
+  expect((await ui.find({ key: 'advanced:toggle' }))?.props.label).toBe('▸ Advanced')
+  expect(await ui.find({ key: 'micPause:Pause' })).toBeUndefined()
+
+  await ui.press({ key: 'advanced:toggle' })
+  expect((await ui.find({ key: 'advanced:toggle' }))?.props.label).toBe('▾ Advanced')
+  expect(await chosen(ui, 'micPause', ['Pause', 'Ignore'])).toBe('Pause')
+  // Under the setting, what each choice does, whichever is in force.
+  const isExplained = async () =>
+    (await ui.find({ type: 'Text', text: /^Pause stops the reading when an app starts using your microphone.*Press play to carry on/ })) !== undefined &&
+    (await ui.find({ type: 'Text', text: /^Ignore reads on.*AI tools.*choose this if your readings keep pausing/ })) !== undefined
+  expect(await isExplained()).toBe(true)
+  await ui.press({ key: 'micPause:Ignore' })
+  expect(await isExplained()).toBe(true)
+  await ui.press({ key: 'micPause:Pause' })
+
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  expect(await chosen(panel, 'micPause', ['Pause', 'Ignore'])).toBe('Pause')
+  await panel.press({ key: 'advanced:toggle' })
+  expect(await panel.find({ key: 'micPause:Pause' })).toBeUndefined()
+  expect(await ui.find({ key: 'micPause:Pause' })).toBeUndefined()
+  await panel.unmount()
+  await ui.unmount()
+})
+
+test('the Advanced banner has an arrow that turns as it opens: an icon in the desktop app, a character elsewhere', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...reply(), surface })
+    const arrows = async () => [
+      ...(await ui.findAll({ type: 'Svg' })).map(icon => String(icon.props.source)).flatMap(svg => ['chevron-right', 'chevron-down'].filter(name => svg === iconSvg(name as IconName))),
+      ...(await ui.findAll({ type: 'Text', text: /^[▸▾]$/ })).map(text => text.text),
+    ]
+    await ui.press({ key: 'settings' })
+    expect(await arrows()).toEqual([surface === 'desktop' ? 'chevron-right' : '▸'])
+    await ui.press({ key: 'advanced:toggle' })
+    expect(await arrows()).toEqual([surface === 'desktop' ? 'chevron-down' : '▾'])
+    expect(await ui.find({ key: 'micPause:Pause' })).toBeDefined()
+    await ui.press({ key: 'advanced:toggle' })
+    expect(await arrows()).toEqual([surface === 'desktop' ? 'chevron-right' : '▸'])
+    expect(await ui.find({ key: 'micPause:Pause' })).toBeUndefined()
+    await ui.press({ key: 'settings' })
+    await ui.unmount()
+  }
+})
+
+test('with the microphone ignored, picked while reading, the reading goes on; it is remembered', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await ui.press({ key: 'read' })
+  expect(host.played).toEqual([heard(S1)])
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'advanced:toggle' })
+  await ui.press({ key: 'micPause:Ignore' })
+  expect(await chosen(ui, 'micPause', ['Pause', 'Ignore'])).toBe('Ignore')
+  // The sentence being said goes on: only what the voice does about the microphone changed.
+  expect(host.played).toEqual([heard(S1)])
+  expect(host.stops).toBe(0)
+
+  host.setMic(true)
+  await clock.advance(1000)
+  expect(host.played).toEqual([heard(S1), heard(S2)])
+  expect(await toggleShows(ui)).toBe('Pause')
+  await ui.press({ key: 'stop' })
+  host.setMic(false)
+
+  // A later session starts with it as picked, and with the section folded again.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect(await ui.find({ key: 'micPause:Ignore' })).toBeUndefined()
+  await ui.press({ key: 'read' })
+  host.setMic(true)
+  await clock.advance(1000)
+  expect(host.played.at(-1)).toBe(heard(S2))
+
+  // Picked back while the microphone is quiet, the next recording pauses it.
+  host.setMic(false)
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'advanced:toggle' })
+  await ui.press({ key: 'micPause:Pause' })
+  host.setMic(true)
+  await clock.settle()
+  expect(await toggleShows(ui)).toBe('Resume')
+  await ui.press({ key: 'stop' })
+  await ui.unmount()
+})
+
+test('micPause off in /config: an answer is read automatically while a microphone records', { ...SLOW, options: { autoRead: true, chime: false, micPause: false } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  host.setMic(true)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(10)
+  expect(host.played).toEqual([heard(A1)])
   await ui.press({ key: 'stop' })
   await ui.unmount()
 })
@@ -1694,7 +1840,7 @@ test('/readalong asks for room for the classic layout\'s extra lines', SLOW, asy
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   await clock.settle()
-  expect(asked).toEqual([27, 30])
+  expect(asked).toEqual([28, 31])
 })
 
 test('when a reading ends by itself, the panel lets it go', SLOW, async ($, on) => {

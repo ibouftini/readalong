@@ -9,7 +9,7 @@ import { isSpoken, languageOf } from './language'
 import type { Language } from './language'
 import { isReading, reset, restoreSpeed, sentenceNow, setSpeed, start, step, stop, toggle } from './reader'
 import { ensureUp, hasOwnServer, sayOpen, stopVoice, voiceStatus, warmUp } from './service'
-import { autoReadNow, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
+import { advancedSection, autoReadNow, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
 import { settingsFrom, speedLabel, speedsWith } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
@@ -20,6 +20,7 @@ import { breaksOf, isGapBefore, linesOfReply, roomOf, TEXT_LINES, textOf, WINDOW
 const player = atom({ plugin: 'readalong', key: 'player' } as const, null)
 const frame = atom({ plugin: 'readalong', key: 'frame' } as const, 0)
 const menuFor = atom({ plugin: 'readalong', key: 'menu' } as const, null)
+const advancedState = atom({ plugin: 'readalong', key: 'advanced' } as const, false)
 const setupState = atom({ plugin: 'readalong', key: 'setup' } as const, null)
 const noticeState = atom({ plugin: 'readalong', key: 'notice' } as const, null)
 const lastReply = atom({ plugin: 'readalong', key: 'lastReply' } as const, null)
@@ -159,6 +160,7 @@ export const register: Register = (on, options) => {
     // The settings as last picked in the menu, each unless its configured value changed since.
     await restorePicks($, s)
     await update($, menuFor, () => null)
+    await update($, advancedState, () => false)
     await update($, noticeState, () => null)
     // An install that was running ended with the module that ran it.
     await update($, setupState, () => null)
@@ -226,7 +228,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: PANEL }, async ($, e) => {
     await update($, serviceState, () => null)
     // The classic layout's panel holds three more rows: the lines that say clicks do not work there.
-    const rows = e.presentation.isFullscreen ? 27 : 30
+    const rows = e.presentation.isFullscreen ? 28 : 31
     const opened = await $.ui.open({ id: PANEL, title: 'readalong', focus: true, closeOnEscape: true, rows }).catch(() => undefined)
     void refreshService($).catch(() => undefined)
     return opened?.isPlaced === false ? { text: `readalong: the panel could not open (${opened.reason})` } : {}
@@ -365,6 +367,7 @@ export const register: Register = (on, options) => {
               {rows.looks}
             </Box>
           </Box>
+          {advancedSection(ui, e.surface, rows.advanced, await read($, advancedState), () => void update($, advancedState, isOpen => !isOpen))}
           {e.surface === 'terminal' ? <Text dimColor>/readalong: the same by keyboard, and a colour of your own</Text> : null}
         </Box>
       )
@@ -814,6 +817,7 @@ async function drawPanel(
         {speedRow}
         {rows.reading}
         {rows.looks}
+        {advancedSection(ui, surface, rows.advanced, await read($, advancedState), () => void update($, advancedState, isOpen => !isOpen))}
       </Box>
       {voiceSection}
       <Text dimColor>{`${isClickable === true ? 'Click a button, or use the keys: ' : ''}Tab or the arrows move · Enter presses · the letter before a colon presses its button · Esc closes`}</Text>

@@ -17,7 +17,8 @@
 // Every session's sound goes through the one service, which also decides which reading is heard:
 // a reading claims the voice before it plays, and one claimed by another session takes it over.
 // The service also stops the reading heard when a program starts to record from a microphone,
-// as for dictation, so the voice does not talk into it; the reading then ends, as a stop ends it.
+// as for dictation, so the voice does not talk into it; the reading then holds still where it was,
+// as a pause does, to go on from there.
 //
 // `$` is handed to every function rather than kept in the run: the engine reads each call on it
 // where it is spelled.
@@ -190,7 +191,7 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     if (isPaused(r)) return false
-    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true })
+    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true, ignores_mic: !(await pausesForMic($, r.s)) })
     const isGranted = claimed.ok && claimed.data.granted === true
     if (r.isClosed || isPaused(r)) {
       // Ended or paused while it asked: a reading that does not play holds no voice.
@@ -277,6 +278,21 @@ export async function setVoice($: $, s: Settings, voice: string, hello: string, 
   await restartSentence($, r)
 }
 
+/** Has the reading heard now, if any, pause for the microphone or ignore it, as just picked: the voice takes it from a claim. */
+export async function applyMicPause($: $) {
+  const r = run
+  if (r !== null && r.isClaimed) await claim($, r)
+}
+
+/**
+ * Whether a microphone in use pauses the reading: as last picked, unless its configured value
+ * changed since. Read from `$.store`, where a pick is kept, as auto-read is (settings.tsx says why).
+ */
+async function pausesForMic($: $, s: Settings): Promise<boolean> {
+  const kept = (await $.store.get('micPause')) as { value?: unknown; configured?: unknown } | undefined
+  return typeof kept?.value === 'boolean' && kept.configured === s.micPause ? kept.value : s.micPause
+}
+
 async function restartSentence($: $, r: Run) {
   r.token += 1
   r.word = null
@@ -359,7 +375,7 @@ async function loop($: $, r: Run) {
       r.word = null
       if (token !== r.token || r.isClosed || played === 'cancelled') continue
       if (played === 'taken') return void (await yieldTo($, r))
-      if (played === 'mic') return void (await close($, r))
+      if (played === 'mic') return void (await giveWay($, r))
       if (played !== 'done') return void (await fail($, r, played.error))
       r.index += 1
     }
@@ -394,10 +410,10 @@ async function ready($: $, r: Run): Promise<boolean> {
 
 /** Takes the voice for this reading, over any other session's; false when the service could not be asked, and the reading has ended. */
 async function claim($: $, r: Run): Promise<boolean> {
-  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false })
+  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false, ignores_mic: !(await pausesForMic($, r.s)) })
   if (!claimed.ok) {
     if (r.isClosed) return false
-    if (claimed.code === 'mic') await close($, r)
+    if (claimed.code === 'mic') await giveWay($, r)
     else await fail($, r, claimed.error)
     return false
   }
@@ -452,6 +468,17 @@ async function yieldTo($: $, r: Run) {
   r.isClaimed = false
   r.phase = 'paused'
   await publish($, r)
+}
+
+/**
+ * A microphone started recording: the reading holds still where it was, to resume from there. The
+ * service refuses its name from then on, so it goes on under a new one. A voice saying hello,
+ * which no reply shows a player for, ends instead.
+ */
+async function giveWay($: $, r: Run) {
+  if (r.id === HELLO) return close($, r)
+  r.owner = crypto.randomUUID()
+  await yieldTo($, r)
 }
 
 /**
