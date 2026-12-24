@@ -1,6 +1,6 @@
 {
   "name": "readalong",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Reads Claude Code replies aloud with a local voice (Kokoro-82M), sentence by sentence, each in its own language: English, French, Spanish, Italian, Portuguese, Hindi, German and Dutch. The sentence being read, or each word as it is said, is highlighted, with previous, next, pause, speed and auto-read under the reply, and /readalong for the keyboard.",
   "author": {
     "name": "Imade Bouftini"
