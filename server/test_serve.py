@@ -28,6 +28,7 @@ import urllib.request
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SERVE = HERE / 'serve.py'
@@ -370,6 +371,91 @@ class MicCheckTest(unittest.TestCase):
         finally:
             if saved is not None:
                 os.environ['READALONG_MIC'] = saved
+
+
+def the_service() -> Any:
+    """serve.py itself, for what can be tested without running it."""
+    sys.path.insert(0, str(HERE))
+    try:
+        import serve
+    finally:
+        sys.path.pop(0)
+    return serve
+
+
+class DictationTest(unittest.TestCase):
+    """What macOS's dictation announces, and what the voice does about it, on any system."""
+
+    def setUp(self) -> None:
+        self.serve = the_service()
+        self.voice = self.serve.Voice(lambda: False)  # as CoreAudio says during dictation
+
+    def test_dictation_stops_the_reading_and_holds_automatic_answers_until_it_ends(self) -> None:
+        voice = self.voice
+        voice.claim('first', False)
+        self.assertEqual(voice.claim('second', True), (False, 'heard'))
+        voice.heed_dictation('WillStartListening')
+        with self.assertRaises(self.serve.Refused):
+            voice.claim('first', False)
+        # The voice is free, but another session's answer would be read while macOS mutes it.
+        self.assertEqual(voice.claim('second', True), (False, 'mic'))
+        voice.heed_dictation('StartedListening')
+        self.assertEqual(voice.claim('second', True), (False, 'mic'))
+        # One that ignores the microphone, and one asked for by hand, are read.
+        self.assertEqual(voice.claim('deaf', True, True), (True, ''))
+        self.assertEqual(voice.claim('pressed', False), (True, ''))
+        voice.release('pressed')
+        voice.heed_dictation('StoppedListening')
+        self.assertEqual(voice.claim('second', True), (True, ''))
+
+    def test_a_reading_that_ignores_the_microphone_is_read_over_dictation(self) -> None:
+        self.voice.claim('deaf', False, True)
+        self.voice.heed_dictation('WillStartListening')
+        self.assertEqual(self.voice.claim('deaf', False, True), (True, ''))
+        self.assertEqual(self.voice.owner, 'deaf')
+
+    def test_leaving_dictation_ends_the_hold_only_once_it_has_listened(self) -> None:
+        # In the order macOS 26 announces them: StoppedListening never comes.
+        voice = self.voice
+        for said in ('WillStartListening', 'DidExitDictationMode'):
+            voice.heed_dictation(said)
+            self.assertEqual(voice.claim('answer', True), (False, 'mic'), said)
+        voice.heed_dictation('StartedListening')
+        voice.heed_dictation('DidExitDictationMode')
+        self.assertEqual(voice.claim('answer', True), (True, ''))
+        # The next dictation starts afresh.
+        voice.release('answer')
+        for said in ('WillStartListening', 'DidExitDictationMode'):
+            voice.heed_dictation(said)
+        self.assertEqual(voice.claim('answer', True), (False, 'mic'))
+
+    def test_a_hold_whose_end_is_never_heard_ends_by_itself(self) -> None:
+        with unittest.mock.patch.object(self.serve, 'DICTATION_HOLD_S', 0.2):
+            self.voice.heed_dictation('WillStartListening')
+        self.assertEqual(self.voice.claim('answer', True), (False, 'mic'))
+        time.sleep(0.3)
+        self.assertEqual(self.voice.claim('answer', True), (True, ''))
+
+    def test_a_run_loop_with_nothing_to_listen_to_does_not_spin(self) -> None:
+        dictation = object.__new__(self.serve.MacDictation)  # without CoreFoundation, so on any system
+        ends = [3, 3, 1]  # timed out, as when nothing is announced; then finished
+        dictation._slice = lambda: ends.pop(0)
+        dictation.listen(threading.Event())
+        self.assertEqual(ends, [])
+        # Told to stop, it does.
+        stopped = threading.Event()
+        dictation._slice = lambda: stopped.set() or 3
+        dictation.listen(stopped)
+
+    def test_a_mac_whose_dictation_cannot_be_listened_for_still_reads(self) -> None:
+        broken = unittest.mock.Mock(side_effect=OSError('no CoreFoundation'))
+        with unittest.mock.patch.object(self.serve, 'MacDictation', broken), unittest.mock.patch.object(sys, 'platform', 'darwin'):
+            with unittest.mock.patch.dict(os.environ, {'READALONG_MIC': 'off'}):
+                self.serve.listen_for_dictation(self.voice.heed_dictation, threading.Event())
+            broken.assert_not_called()
+            with unittest.mock.patch.dict(os.environ, {'READALONG_MIC': 'file:none'}):
+                self.serve.listen_for_dictation(self.voice.heed_dictation, threading.Event())
+            broken.assert_called_once()
 
 
 class ProbeTest(unittest.TestCase):
@@ -735,6 +821,50 @@ class LifecycleTest(unittest.TestCase):
         time.sleep(0.5)
         self.assertIsNotNone(self.health())
         self.assertNotIn('Traceback', (self.data / 'server.log').read_text())
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'dictation announces itself on macOS only')
+    def test_the_service_hears_dictation_announced_on_a_mac(self) -> None:
+        # Sent by another process, as Apple's is, to the service in the background.
+        started = self.serve('start')
+        self.assertEqual(started.returncode, 0, started.stderr)
+        upstream = f'http://127.0.0.1:{self.upstream.server_address[1]}'
+        _, made = self.ask('/v1/clips', {'input': 'A long sentence.', 'voice': 'af_heart', 'speed': 1, 'upstream': upstream})
+        self.ask('/v1/claim', {'owner': 'reader', 'yields': False})
+        _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'reader'})
+
+        def state(seconds: float) -> str:
+            return self.ask('/v1/wait', {'play': play['play'], 'owner': 'reader', 'seconds': seconds})[1]['state']
+
+        announce('DictationIMNotificationOfAnotherKind')
+        self.assertEqual(state(0.5), 'playing')
+        announce('DictationIMNotificationWillStartListening')
+        self.assertEqual(state(1.5), 'mic')
+        self.assertEqual(self.ask('/v1/claim', {'owner': 'auto', 'yields': True})[1], {'granted': False, 'reason': 'mic'})
+        announce('DictationIMNotificationStoppedListening')
+        deadline = time.monotonic() + 5
+        while not (granted := self.ask('/v1/claim', {'owner': 'auto', 'yields': True})[1]['granted']) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(granted, 'the end of dictation was not heard')
+        self.assertEqual(self.serve('stop').returncode, 0)
+        self.assertIsNone(self.health())
+        self.assertNotIn('cannot be listened for', (self.data / 'server.log').read_text())
+
+
+ANNOUNCE = """
+import ctypes, sys
+P = ctypes.c_void_p
+cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+cf.CFStringCreateWithCString.restype, cf.CFStringCreateWithCString.argtypes = P, [P, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFNotificationCenterGetDistributedCenter.restype = P
+cf.CFNotificationCenterPostNotification.argtypes = [P, P, P, P, ctypes.c_ubyte]
+name = cf.CFStringCreateWithCString(None, sys.argv[1].encode(), 0x08000100)
+cf.CFNotificationCenterPostNotification(cf.CFNotificationCenterGetDistributedCenter(), name, None, None, 1)
+"""
+
+
+def announce(name: str) -> None:
+    """Sends a macOS distributed notification from a process of its own."""
+    subprocess.run([sys.executable, '-I', '-c', ANNOUNCE, name], check=True, timeout=30)
 
 
 class FrenchSpellingTest(unittest.TestCase):

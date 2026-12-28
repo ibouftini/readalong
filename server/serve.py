@@ -39,7 +39,8 @@ While a reading is heard, a program starting to record from a microphone (dictat
 Code, a call) stops it: its sound ends as `mic`, and it is refused from then on (code `mic`), so
 it does not talk into what is being recorded. One started while the microphone already records
 is read; an answer read automatically (`yields`) is not, with reason `mic`. A reading claimed with
-`ignores_mic` is read whatever records.
+`ignores_mic` is read whatever records. macOS's own dictation counts too, by what it announces
+(MacDictation).
 
 It says one short warm-up sentence to itself so the first real request is quick. It lives no
 longer than the Claude Code sessions that use it: each one says it is open every 30 seconds
@@ -94,6 +95,9 @@ STALE_S = 15.0
 MAX_WAIT_S = 20.0
 # How long a player that failed is left out before it is tried again.
 BROKEN_S = 60.0
+# How long after macOS's dictation starts no answer is read automatically, unless its end is heard
+# first: long enough for most dictated prompts, short enough that a missed end costs few answers.
+DICTATION_HOLD_S = 60.0
 # How often the microphone is looked at while a reading is heard, in seconds.
 MIC_EVERY_S = 0.3
 # A session that has not said it is open for this long has gone (closed without saying so, or killed).
@@ -228,6 +232,10 @@ class Voice:
         self.owner: str | None = None
         # Whether the reading heard is read whatever records.
         self.ignores_mic = False
+        # Until when macOS's dictation keeps automatic answers from being read, and whether it has
+        # said that it listens (heed_dictation).
+        self.held_until = 0.0
+        self.is_dictating = False
         self.seen = 0.0
         self.asking: dict[str, int] = {}
         self.broken: dict[str, float] = {}
@@ -245,13 +253,17 @@ class Voice:
     def claim(self, owner: str, yields: bool, ignores_mic: bool = False) -> tuple[bool, str]:
         """
         Makes `owner` the reading heard; with `yields`, only when no other reading is (reason
-        `heard`) and no microphone records (reason `mic`), unless it `ignores_mic`.
+        `heard`) and no microphone records nor macOS's dictation holds it (reason `mic`), unless it
+        `ignores_mic`.
         """
         if yields and not ignores_mic and self.mic() is True:
             return False, 'mic'
         with self.lock:
             if owner in self.hushed:
                 raise Refused(409, 'a microphone started recording, which stopped this reading', 'mic')
+            # Under the lock, so none slips in between dictation's start and the reading it stops.
+            if yields and not ignores_mic and time.monotonic() < self.held_until:
+                return False, 'mic'
             if yields and self._is_other_heard(owner):
                 return False, 'heard'
             if self.current is not None and self.current.owner != owner:
@@ -340,6 +352,26 @@ class Voice:
             self.owner = None
         if owners:
             log('a microphone started recording; the reading stopped')
+
+    def heed_dictation(self, said: str) -> None:
+        """
+        What macOS's dictation announced (a name of MacDictation.NAMES). As it starts, the reading
+        heard stops, and no answer is read automatically until it ends: the voice is free then, and
+        another session's answer would be read while macOS mutes it. Its end may go unheard, so the
+        hold also ends by itself.
+        """
+        with self.lock:
+            if said == 'WillStartListening':
+                self.held_until = time.monotonic() + DICTATION_HOLD_S
+                self.is_dictating = False
+            elif said == 'StartedListening':
+                self.is_dictating = True
+            # DidExitDictationMode is also announced as dictation starts, before it listens.
+            elif said == 'StoppedListening' or (said == 'DidExitDictationMode' and self.is_dictating):
+                self.held_until = 0.0
+                self.is_dictating = False
+        if said == 'WillStartListening':
+            self.hush()
 
     # Playing -------------------------------------------------------------------------------
 
@@ -612,7 +644,8 @@ class MacMic:
 
     SYSTEM = 1  # kAudioObjectSystemObject
     # What listens for "Hey Siri". With that on, macOS opens the microphone for it whenever a sound
-    # plays, the readalong voice's own included, so it says nothing about anyone recording.
+    # plays, the readalong voice's own included, so it says nothing about anyone recording. macOS's
+    # dictation records through it too, and is told by what it announces instead (MacDictation).
     HEY_SIRI = 'com.apple.CoreSpeech'
 
     def __init__(self) -> None:
@@ -680,6 +713,70 @@ class MacMic:
             return None
         running = self._get(device[0], 'gone')
         return None if not running else running[0] != 0
+
+
+class MacDictation:
+    """
+    macOS's own dictation, by the notifications it sends to any program that asks for them. They
+    are undocumented: were Apple to rename them, dictation would go unnoticed, and nothing else change.
+    """
+
+    PREFIX = 'DictationIMNotification'
+    NAMES = ('WillStartListening', 'StartedListening', 'StoppedListening', 'DidExitDictationMode')
+    UTF8 = 0x08000100  # kCFStringEncodingUTF8
+    AT_ONCE = 4  # CFNotificationSuspensionBehaviorDeliverImmediately
+    FINISHED = 1  # kCFRunLoopRunFinished: the run loop has nothing to listen to
+    SLICE_S = 0.5
+
+    def __init__(self, heed: Callable[[str], None]) -> None:
+        """Calls `heed` with each of NAMES announced, during `listen`. Made on the main thread, the only one they reach."""
+        import ctypes
+
+        pointer = ctypes.c_void_p
+        kind = ctypes.CFUNCTYPE(None, pointer, pointer, pointer, pointer, pointer)
+        self.foundation = cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        cf.CFStringCreateWithCString.restype = pointer
+        cf.CFStringCreateWithCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_uint32]
+        cf.CFStringGetCString.restype = ctypes.c_bool
+        cf.CFStringGetCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        cf.CFNotificationCenterGetDistributedCenter.restype = pointer
+        cf.CFNotificationCenterGetDistributedCenter.argtypes = []
+        cf.CFNotificationCenterAddObserver.restype = None
+        cf.CFNotificationCenterAddObserver.argtypes = [pointer, pointer, kind, pointer, pointer, ctypes.c_long]
+        cf.CFRunLoopRunInMode.restype = ctypes.c_int32
+        cf.CFRunLoopRunInMode.argtypes = [pointer, ctypes.c_double, ctypes.c_ubyte]
+        self.mode = pointer.in_dll(cf, 'kCFRunLoopDefaultMode')
+
+        def heard(center: int, observer: int, name: int, sender: int, info: int) -> None:
+            text = ctypes.create_string_buffer(256)
+            if cf.CFStringGetCString(name, text, len(text), self.UTF8):
+                heed(text.value.decode().removeprefix(self.PREFIX))
+
+        self.heard = kind(heard)  # kept: CoreFoundation does not hold on to it
+        center = cf.CFNotificationCenterGetDistributedCenter()
+        for name in self.NAMES:
+            string = cf.CFStringCreateWithCString(None, f'{self.PREFIX}{name}'.encode(), self.UTF8)
+            cf.CFNotificationCenterAddObserver(center, 1, self.heard, string, None, self.AT_ONCE)
+
+    def _slice(self) -> int:
+        """Takes what is announced for SLICE_S; how the run loop ended."""
+        return self.foundation.CFRunLoopRunInMode(self.mode, self.SLICE_S, 0)
+
+    def listen(self, stopped: threading.Event) -> None:
+        """Listens until `stopped`, or until there is nothing to listen to, which would otherwise spin."""
+        while not stopped.is_set():
+            if self._slice() == self.FINISHED:
+                return log("macOS's dictation cannot be listened for; it will not pause a reading")
+
+
+def listen_for_dictation(heed: Callable[[str], None], stopped: threading.Event) -> None:
+    """On macOS, tells `heed` what dictation announces until `stopped`. Returns early where it cannot."""
+    if sys.platform != 'darwin' or os.environ.get('READALONG_MIC') == 'off':
+        return
+    try:
+        MacDictation(heed).listen(stopped)
+    except Exception as err:  # the voice reads on without it
+        log(f"macOS's dictation cannot be listened for ({err}); it will not pause a reading")
 
 
 def fourcc(code: str) -> int:
@@ -1545,6 +1642,7 @@ def run(args: argparse.Namespace) -> int:
         service.load(data / args.model, data / args.voices)
         threading.Thread(target=stop_when_idle, daemon=True).start()
         threading.Thread(target=service.voice.watch_mic, args=(stopped,), daemon=True).start()
+        listen_for_dictation(service.voice.heed_dictation, stopped)
         while not stopped.wait(0.5):
             pass
     except KeyboardInterrupt:

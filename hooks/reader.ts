@@ -345,7 +345,7 @@ async function loop($: $, r: Run) {
       void clip($, r, r.index, r.speed, r.voice)
       const chimed = await playing($, r, token, await call($, '/v1/play', { sound: 'chime', owner: r.owner, player: r.s.player }))
       if (chimed === 'taken') return void (await yieldTo($, r))
-      if (chimed === 'mic') return void (await close($, r))
+      if (chimed === 'mic') return void (await giveWay($, r))
     }
     let lost = -1
     while (!r.isClosed && !isPaused(r)) {

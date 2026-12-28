@@ -2290,6 +2290,31 @@ test('the first answer of a session is read while the session-start update still
   await ui.unmount()
 })
 
+test('a microphone that starts during the chime pauses the answer, which resumes without a second chime', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(10)
+  expect(host.played).toEqual(['chime'])
+
+  host.setMic(true)
+  await clock.settle()
+  expect(await toggleShows(ui)).toBe('Resume')
+  await clock.advance(5000)
+  expect(host.played).toEqual(['chime'])
+  expect(host.toasts).toEqual([])
+
+  host.setMic(false)
+  await press(ui, 'read')
+  await clock.advance(10)
+  expect(host.played).toEqual(['chime', heard(A1)])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
 test('a slow first sentence: the chime is heard while it is made', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
