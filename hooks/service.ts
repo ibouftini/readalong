@@ -118,6 +118,14 @@ export async function call($: $, route: string, body: Record<string, unknown>): 
   }
 }
 
+/** Plays a clip for `owner`, the reading heard, to its end. Gives how it ended, as /v1/wait says it, or the code it was refused with. */
+export async function playOut($: $, clip: string, owner: string, player: string): Promise<string> {
+  let now = await call($, '/v1/play', { clip, owner, player })
+  const play = now.ok ? now.data.play : undefined
+  while (now.ok && now.data.state === 'playing') now = await call($, '/v1/wait', { play, owner, seconds: 15 })
+  return now.ok ? String(now.data.state) : now.code
+}
+
 type Health = { status: number; isOurs: boolean; isReady: boolean; protocol: number; hasModel: boolean }
 
 async function health($: $, url: string): Promise<Health | null> {

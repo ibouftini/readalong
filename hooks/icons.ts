@@ -31,13 +31,19 @@ export type IconName = keyof typeof SHAPES
 /** Seconds per turn of a spinning icon. */
 const TURN = 0.9
 
-/** An icon as an SVG document at `size` pixels; `isSpinning` turns it, for a loading state. */
-export function iconSvg(name: IconName, { size = 16, opacity = 0.85, isSpinning = false } = {}): string {
+/** The part of the 24 by 24 drawing a chevron fills, whichever way it points: drawn alone, the arrow starts at the edge of its picture. */
+export const CHEVRON = '5 5 14 14'
+
+/**
+ * An icon as an SVG document at `size` pixels; `isSpinning` turns it, for a loading state;
+ * `viewBox` is the part of the drawing shown, all of it unless said.
+ */
+export function iconSvg(name: IconName, { size = 16, opacity = 0.85, isSpinning = false, viewBox = '0 0 24 24' } = {}): string {
   const shapes = isSpinning
     ? `<g>${SHAPES[name]}<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="${TURN}s" repeatCount="indefinite"/></g>`
     : SHAPES[name]
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" ` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${viewBox}" fill="none" ` +
     `stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}">${shapes}</svg>`
   )
 }

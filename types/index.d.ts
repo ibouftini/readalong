@@ -61,39 +61,46 @@ export type Service = {
   home: string
 } | null
 
+/**
+ * What is in force of the settings a person picks in the gear menu, the /readalong panel or the
+ * player: each as last picked, or as configured where none was. Spelled out here, as this file may
+ * import nothing; hooks/picks.ts has a line for each.
+ */
+export type Now = {
+  speed: number
+  voice: string
+  /** How the sentence being read is marked. */
+  highlight: 'marker' | 'underline' | 'off'
+  /** A colour's name or `#RRGGBB`. */
+  highlightColor: string
+  follow: 'sentence' | 'word'
+  /** How the text not read yet is drawn. */
+  unread: 'dim' | 'plain'
+  autoRead: boolean
+  /** With `autoRead`, whether what Claude writes in the middle of its work is read too. */
+  readUpdates: boolean
+  /** Whether a permission prompt or a question that opens is said aloud. */
+  alert: boolean
+  chime: 'rise' | 'ripple' | 'chord' | 'off'
+  micPause: boolean
+  cues: boolean
+  /** How a long reply is shown while read. Kept as last switched, in the player or a terminal's settings: no `/config` value stands behind it. */
+  view: 'window' | 'whole'
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'readalong': {
       /** The reply being read aloud; null while silent. */
       player: Player
-      /** The speed picked in the player; null until one is picked, so the configured speed applies. */
-      speed: number | null
+      /** The settings picked in the menu, the panel or the player; one not picked is as configured. */
+      picked: Partial<Now>
+      /** Whether the /readalong panel was opened to type a colour's code, so that field is brought into view. */
+      codeAsked: boolean
       /** The loading spinner's frame, advanced while a sentence is being synthesised. */
       frame: number
-      /** Auto-read as picked in the settings menu; null until picked, so the configured setting applies. */
-      autoRead: boolean | null
-      /** The chime before auto-read, or off, as picked in the settings menu; null until picked. */
-      chimeSound: 'rise' | 'ripple' | 'chord' | 'off' | null
-      /** Whether a microphone in use pauses the reading, as picked in the settings menu; null until picked. */
-      micPause: boolean | null
-      /** Whether what is drawn and not read is said to be there, as picked in the settings menu; null until picked. */
-      cues: boolean | null
-      /** Whether the player's letters work at the prompt, as picked in the settings menu; null until picked. */
-      letters: boolean | null
       /** Whether the Advanced settings are unfolded, in the menu and the panel alike. */
       advanced: boolean
-      /** How the sentence being read is marked, as picked in the settings menu; null until picked. */
-      highlight: 'marker' | 'underline' | 'off' | null
-      /** The highlight's colour as picked in the settings menu, a name or `#RRGGBB`; null until picked. */
-      highlightColor: string | null
-      /** The voice picked in the settings menu; null until picked, so the configured voice applies. */
-      voice: string | null
-      /** What the highlight follows, the sentence or each word, as picked in the settings menu; null until picked. */
-      follow: 'sentence' | 'word' | null
-      /** How the text not read yet is drawn, dim or plain, as picked in the settings menu; null until picked. */
-      unread: 'dim' | 'plain' | null
-      /** How a long reply is shown while read, in the window or whole, as last switched in the player; null until switched. */
-      view: 'window' | 'whole' | null
       /** The reply whose settings menu is open, by its block id; null while none is. */
       menu: string | null
       /** The install of the voice, offered or running under a reply; null while none is. */

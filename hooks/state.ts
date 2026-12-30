@@ -11,9 +11,9 @@ export const HIGHLIGHTS = ['marker', 'underline', 'off'] as const
  * `option`; `other` there takes any voice the server has, named in `otherVoice`.
  */
 export const VOICES = [
-  { id: 'af_heart', option: 'heart', name: 'Heart', kind: 'American' },
-  { id: 'bf_emma', option: 'emma', name: 'Emma', kind: 'British' },
-  { id: 'am_michael', option: 'michael', name: 'Michael', kind: 'American, male' },
+  { id: 'af_heart', option: 'heart', name: 'Heart' },
+  { id: 'bf_emma', option: 'emma', name: 'Emma' },
+  { id: 'am_michael', option: 'michael', name: 'Michael' },
 ] as const
 
 /**
@@ -132,15 +132,17 @@ export type Settings = {
   unread: Unread
   player: (typeof PLAYERS)[number]
   autoRead: boolean
+  /** Whether auto-read also reads what Claude writes in the middle of its work, between tool calls. */
+  readUpdates: boolean
+  /** Whether a permission prompt or a question that opens is said aloud (alert.ts). */
+  alert: boolean
   chime: Chime
-  /** Whether the chime was on in `/config` up to 0.2.3, when it was one sound, on or off (`chimePick` in settings.tsx). */
+  /** Whether the chime was on in `/config` up to 0.2.3, when it was one sound, on or off (`formerChime` in picks.ts). */
   wasChimeOn: boolean
   /** Whether a program starting to record from a microphone pauses the reading. */
   micPause: boolean
   /** Whether what is drawn and not read is said to be there: "code, 3 lines". */
   cues: boolean
-  /** Whether a player's letter sent alone from the prompt works the player, rather than going to Claude. */
-  letters: boolean
 }
 
 /** The speeds the player offers, with the configured one added when it is not among them. */
@@ -184,11 +186,12 @@ export function settingsFrom(options: PluginOptions): Settings {
     unread: pick('unread', UNREADS, 'dim'),
     player: pick('player', PLAYERS, 'auto'),
     autoRead: bool('autoRead', false),
+    readUpdates: bool('readUpdates', false),
+    alert: bool('alert', false),
     chime: pick('chimeSound', CHIMES, 'rise'),
     wasChimeOn: bool('chime', true),
     micPause: bool('micPause', true),
     cues: bool('cues', true),
-    letters: bool('letters', true),
   }
 }
 

@@ -6,6 +6,9 @@
     "name": "Imade Bouftini"
   },
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.337"
+  },
   "icon": "./assets/icon.png",
   "keywords": [
     "tts",
@@ -38,7 +41,7 @@
     "otherVoice": {
       "type": "string",
       "title": "Other voice",
-      "description": "Used only when Voice is other: the voice's name as your speech server knows it, such as af_bella or bm_george for Kokoro. Leave empty otherwise.",
+      "description": "Used only when Voice is other: the voice's name as your own speech server knows it, such as af_bella on one with all of Kokoro's voices. Leave empty otherwise.",
       "default": ""
     },
     "speed": {
@@ -61,7 +64,7 @@
     "highlightColor": {
       "type": "string",
       "title": "Highlight colour",
-      "description": "The colour of the marker or the underline. Pick custom to use a colour of your own, then type its hex code (#RRGGBB) in Custom colour below. /readalong shows each colour on a sample sentence before you pick it.",
+      "description": "The colour of the marker or the underline. Pick custom to use a colour of your own, then type its hex code (#RRGGBB) in Custom colour below.",
       "options": [
         "yellow",
         "orange",
@@ -125,6 +128,18 @@
       "description": "Automatically read Claude's responses aloud when they finish.",
       "default": false
     },
+    "readUpdates": {
+      "type": "boolean",
+      "title": "Auto-read updates too",
+      "description": "With auto-read on, also read what Claude writes in the middle of its work, such as: I found the bug, now fixing it. If Claude writes faster than they are read, you hear the newest one next and the older ones are passed over. Stop silences them until Claude's answer. In the gear menu and /readalong, this is All in the Auto-read row.",
+      "default": false
+    },
+    "alert": {
+      "type": "boolean",
+      "title": "Alert when Claude waits",
+      "description": "Say aloud that Claude is waiting for you, as soon as a permission prompt or a question opens, and once more if it is still unanswered after 5 minutes. Answer, and it stops. A short question is read out. A command never is: only its program is named, so read the prompt before you accept.",
+      "default": false
+    },
     "chimeSound": {
       "type": "string",
       "title": "Chime before auto-read",
@@ -147,12 +162,6 @@
       "type": "boolean",
       "title": "Say what is skipped",
       "description": "Code, tables, formulas and web addresses are shown but not read aloud. On says that one was passed over, in a word or two (code, 3 lines; table, 4 rows; link), and says a list item's number, or whether its box is ticked. Off passes over them in silence.",
-      "default": true
-    },
-    "letters": {
-      "type": "boolean",
-      "title": "Letters at the prompt",
-      "description": "On, a letter sent alone works the player and is not sent to Claude: r reads the last answer, and while a reply is read, p, b, n, s and w pause it, go back, go on, stop, and switch its view. Off sends every letter to Claude, for when you answer it with one; /readalong has the same letters, except w.",
       "default": true
     }
   }

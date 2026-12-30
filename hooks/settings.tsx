@@ -1,226 +1,59 @@
-// The settings picked in the gear menu under a reply or in the /readalong panel: what is in force
-// now, the picks that change it, and the rows both places draw them with.
+// The settings as the gear menu under a reply and the /readalong panel show them: their rows, and
+// what a press on each choice does. picks.ts keeps them.
 
-import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
-import { iconSvg } from './icons'
+import { CHEVRON, iconSvg } from './icons'
+import { pick } from './picks'
+import type { Now, PickName } from './picks'
 import { applyMicPause, hearChime, setVoice } from './reader'
-import { COLORS, colorHex, colorSetting, hexColor, inkOn, isChime, isFollow, isHighlight, isUnread, isView, VOICES, voiceName } from './state'
-import type { Chime, Follow, Highlight, Settings, Unread, View } from './state'
+import { COLORS, colorHex, hexColor, inkOn, VOICES, voiceName } from './state'
+import type { Highlight, Settings } from './state'
 
 type $ = EngineInterface
 type UI = ReturnType<EngineInterface['ui']['resolve']>
 
-// The engine reads each file's state values off its source, so each file names its own.
-const pickedSpeed = atom({ plugin: 'readalong', key: 'speed' } as const, null)
-const autoReadState = atom({ plugin: 'readalong', key: 'autoRead' } as const, null)
-const chimeState = atom({ plugin: 'readalong', key: 'chimeSound' } as const, null)
-const micPauseState = atom({ plugin: 'readalong', key: 'micPause' } as const, null)
-const cuesState = atom({ plugin: 'readalong', key: 'cues' } as const, null)
-const lettersState = atom({ plugin: 'readalong', key: 'letters' } as const, null)
-const highlightState = atom({ plugin: 'readalong', key: 'highlight' } as const, null)
-const highlightColorState = atom({ plugin: 'readalong', key: 'highlightColor' } as const, null)
-const followState = atom({ plugin: 'readalong', key: 'follow' } as const, null)
-const unreadState = atom({ plugin: 'readalong', key: 'unread' } as const, null)
-const viewState = atom({ plugin: 'readalong', key: 'view' } as const, null)
-const voiceState = atom({ plugin: 'readalong', key: 'voice' } as const, null)
+/** What a press on each choice in the menu does. */
+export type Picks = { [K in Exclude<PickName, 'speed'>]: (value: Now[K]) => Promise<void> }
 
-/** How a pick is kept in `$.store`: with the `/config` value it was made under, so a later change there wins. */
-type Kept = { value?: unknown; configured?: unknown } | undefined
-
-/** What is in force: each setting as last picked, or as configured where none was picked. */
-export type Now = {
-  autoRead: boolean
-  chime: Chime
-  micPause: boolean
-  cues: boolean
-  letters: boolean
-  highlight: Highlight
-  color: string
-  follow: Follow
-  unread: Unread
-  view: View
-  voice: string
-  speed: number
-}
-
-export async function settingsNow($: $, s: Settings): Promise<Now> {
-  return {
-    autoRead: (await read($, autoReadState)) ?? s.autoRead,
-    chime: (await read($, chimeState)) ?? s.chime,
-    micPause: (await read($, micPauseState)) ?? s.micPause,
-    cues: (await read($, cuesState)) ?? s.cues,
-    letters: (await read($, lettersState)) ?? s.letters,
-    highlight: (await read($, highlightState)) ?? s.highlight,
-    color: (await read($, highlightColorState)) ?? s.highlightColor,
-    follow: (await read($, followState)) ?? s.follow,
-    unread: (await read($, unreadState)) ?? s.unread,
-    view: (await read($, viewState)) ?? 'window',
-    voice: (await read($, voiceState)) ?? s.voice,
-    speed: (await read($, pickedSpeed)) ?? s.speed,
-  }
-}
-
-/** At a session's start, and after /clear, /resume and /branch, which empty the session's state: the settings as last picked, each unless its configured value changed since. */
-export async function restorePicks($: $, s: Settings) {
-  const autoRead = (await $.store.get('autoRead')) as Kept
-  const chime = await chimePick($, s)
-  const micPause = (await $.store.get('micPause')) as Kept
-  const cues = await cuesPick($, s)
-  const letters = await lettersPick($, s)
-  const highlight = (await $.store.get('highlight')) as Kept
-  const color = (await $.store.get('highlightColor')) as Kept
-  const follow = (await $.store.get('follow')) as Kept
-  const unread = (await $.store.get('unread')) as Kept
-  const view = (await $.store.get('view')) as Kept
-  const voice = (await $.store.get('voice')) as Kept
-  await update($, autoReadState, () => (typeof autoRead?.value === 'boolean' && autoRead.configured === s.autoRead ? autoRead.value : null))
-  await update($, chimeState, () => chime)
-  await update($, micPauseState, () => (typeof micPause?.value === 'boolean' && micPause.configured === s.micPause ? micPause.value : null))
-  await update($, cuesState, () => cues)
-  await update($, lettersState, () => letters)
-  await update($, highlightState, () => (isHighlight(highlight?.value) && highlight.configured === s.highlight ? highlight.value : null))
-  await update($, highlightColorState, () => {
-    const kept = colorSetting(color?.value)
-    return kept !== undefined && color?.configured === s.highlightColor ? kept : null
-  })
-  await update($, followState, () => (isFollow(follow?.value) && follow.configured === s.follow ? follow.value : null))
-  await update($, unreadState, () => (isUnread(unread?.value) && unread.configured === s.unread ? unread.value : null))
-  // The view is the player's alone, kept as last switched: there is no setting for it to defer to.
-  await update($, viewState, () => (isView(view?.value) ? view.value : null))
-  await update($, voiceState, () => (typeof voice?.value === 'string' && voice.configured === s.voice ? voice.value : null))
-}
-
-/**
- * Auto-read and the chime as last picked, read from `$.store`, where a pick is kept the moment it
- * is made. In a live session a `turn.complete` hook kept reading the session-state copy the menu
- * draws from as it stood when the session started, so a pick applied only once the session was
- * reopened; the copy is brought up to date here, for the menu.
- */
-export async function autoReadNow($: $, s: Settings): Promise<{ isOn: boolean; chime: Chime; voice: string; speed: number; cues: boolean }> {
-  const kept = (await $.store.get('autoRead')) as Kept
-  const autoReadPick = typeof kept?.value === 'boolean' && kept.configured === s.autoRead ? kept.value : null
-  const chime = await chimePick($, s)
-  if ((await read($, autoReadState)) !== autoReadPick) await update($, autoReadState, () => autoReadPick)
-  if ((await read($, chimeState)) !== chime) await update($, chimeState, () => chime)
-  return {
-    isOn: autoReadPick ?? s.autoRead,
-    chime: chime ?? s.chime,
-    voice: (await read($, voiceState)) ?? s.voice,
-    speed: (await read($, pickedSpeed)) ?? s.speed,
-    cues: (await cuesPick($, s)) ?? s.cues,
-  }
-}
-
-/** Whether skipped parts are said, as last picked, from `$.store`; null where the configured value applies. */
-async function cuesPick($: $, s: Settings): Promise<boolean | null> {
-  const kept = (await $.store.get('cues')) as Kept
-  return typeof kept?.value === 'boolean' && kept.configured === s.cues ? kept.value : null
-}
-
-/** Whether the player's letters work at the prompt, as last picked, from `$.store`; null where the configured value applies. */
-async function lettersPick($: $, s: Settings): Promise<boolean | null> {
-  const kept = (await $.store.get('letters')) as Kept
-  return typeof kept?.value === 'boolean' && kept.configured === s.letters ? kept.value : null
-}
-
-/** Whether a player's letter sent alone from the prompt works the player: asked of `$.store` as each message is sent, as auto-read is as each turn ends. */
-export async function areLettersOn($: $, s: Settings): Promise<boolean> {
-  return (await lettersPick($, s)) ?? s.letters
-}
-
-/**
- * The chime as last picked, from `$.store`; null where the configured one applies.
- *
- * Up to 0.2.3 there was one chime, on or off, kept and configured as `chime`. One turned off there
- * stays off until a chime is picked, so an update never brings the sound back on someone who had
- * silenced it. Picked in the menu, that is any of them; in `/config`, any but rise, which is the
- * default there and cannot be told from nothing picked.
- */
-async function chimePick($: $, s: Settings): Promise<Chime | null> {
-  const kept = (await $.store.get('chimeSound')) as Kept
-  if (isChime(kept?.value)) return kept.configured === s.chime ? kept.value : null
-  if (s.chime !== 'rise') return null
-  const former = (await $.store.get('chime')) as Kept
-  const wasOn = typeof former?.value === 'boolean' && former.configured === s.wasChimeOn ? former.value : s.wasChimeOn
-  return wasOn ? null : 'off'
-}
-
-export type Picks = {
-  autoRead: (value: boolean) => Promise<void>
-  chime: (value: Chime) => Promise<void>
-  micPause: (value: boolean) => Promise<void>
-  cues: (value: boolean) => Promise<void>
-  letters: (value: boolean) => Promise<void>
-  highlight: (value: Highlight) => Promise<void>
-  follow: (value: Follow) => Promise<void>
-  unread: (value: Unread) => Promise<void>
-  color: (value: string) => Promise<void>
-  voice: (value: string) => Promise<void>
-}
-
-/** The picks, each used at once and kept with the configured value it was made under. */
+/** The picks, each used at once and kept; some are also heard, or change the reading under way. */
 export function picksFor($: $, s: Settings, now: Now): Picks {
-  const highlight = async (value: Highlight) => {
-    await update($, highlightState, () => value)
-    await $.store.set('highlight', { value, configured: s.highlight })
-  }
+  const keep =
+    <K extends PickName>(name: K) =>
+    (value: Now[K]) =>
+      pick($, s, name, value)
   return {
-    autoRead: async value => {
-      await update($, autoReadState, () => value)
-      await $.store.set('autoRead', { value, configured: s.autoRead })
-    },
+    autoRead: keep('autoRead'),
+    readUpdates: keep('readUpdates'),
+    alert: keep('alert'),
+    highlight: keep('highlight'),
+    follow: keep('follow'),
+    unread: keep('unread'),
+    view: keep('view'),
+    // Said from the next reading on: the one under way goes on as it was made.
+    cues: keep('cues'),
     // A chime picked is heard at once, and again when pressed again, to tell them apart by ear.
     chime: async value => {
-      await update($, chimeState, () => value)
-      await $.store.set('chimeSound', { value, configured: s.chime })
+      await pick($, s, 'chime', value)
       await hearChime($, s, value)
     },
     micPause: async value => {
-      await update($, micPauseState, () => value)
-      await $.store.set('micPause', { value, configured: s.micPause })
+      await pick($, s, 'micPause', value)
       await applyMicPause($, value)
     },
-    // Said from the next reading on: the one under way goes on as it was made.
-    cues: async value => {
-      await update($, cuesState, () => value)
-      await $.store.set('cues', { value, configured: s.cues })
-    },
-    letters: async value => {
-      await update($, lettersState, () => value)
-      await $.store.set('letters', { value, configured: s.letters })
-    },
-    highlight,
-    follow: async value => {
-      await update($, followState, () => value)
-      await $.store.set('follow', { value, configured: s.follow })
-    },
-    unread: async value => {
-      await update($, unreadState, () => value)
-      await $.store.set('unread', { value, configured: s.unread })
-    },
     // With the highlight off, a colour turns the marker on, so the colour shows.
-    color: async value => {
-      await update($, highlightColorState, () => value)
-      await $.store.set('highlightColor', { value, configured: s.highlightColor })
-      if (now.highlight === 'off') await highlight('marker')
+    highlightColor: async value => {
+      await pick($, s, 'highlightColor', value)
+      if (now.highlight === 'off') await pick($, s, 'highlight', 'marker')
     },
     // A voice picked is heard at once: the reading goes on in it, or it says hello. The hello is
     // a whole sentence with no comma: the voices are weak on a line of a few sounds, and "I'm
     // Emma" ran the two m's together.
     voice: async value => {
-      await update($, voiceState, () => value)
-      await $.store.set('voice', { value, configured: s.voice })
+      await pick($, s, 'voice', value)
       await setVoice($, s, value, `My name is ${voiceName(value)} and I will read for you.`, now.speed)
     },
   }
-}
-
-/** Shows long replies in the window or whole, from now on: switched by the player's button or its letter. */
-export async function pickView($: $, value: View) {
-  await update($, viewState, () => value)
-  await $.store.set('view', { value })
 }
 
 /**
@@ -240,13 +73,47 @@ export function litBy(highlight: Exclude<Highlight, 'off'>, color: string): Text
  */
 export const LIFT = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill-opacity="0"/></svg>'
 
-/** How wide a control or a colour is in the editor, in `ch`: the box round a clear area, whatever the size of its text. */
+/** How wide a colour is in the editor, in `ch`: the six of them fit on one line of a narrow panel. */
+const SWATCH_WIDTH = 3.2
+
+/** How wide a control is in the editor, in `ch`: the box round a clear area, whatever the size of its text. */
 export const CONTROL_WIDTH = 4.2
 
-// In the editor, how far a setting's name comes down, in lines, to stand level with the first line
-// of its buttons, or of its colour swatches, which are shorter. Measured there.
-const BUTTON_DROP = 0.24
-const SWATCH_DROP = 0.08
+/**
+ * In the editor, a row's name and each of its choices sit in a box of this one height, in lines,
+ * each at the middle of its own. So they are level whatever the height of a button, which changes
+ * with Claude Code's version, its look and the font: a distance measured on one is wrong on the
+ * next. A row cannot level them, as the editor keeps a button at its row's top whatever
+ * `alignItems` says; a column can. The height has room for the taller look's button and its margins.
+ */
+const LEVEL = { flexDirection: 'column', justifyContent: 'center', minHeight: 1.5 } as const
+
+/** What goes between two rows in the editor, in lines: little, as each has air of its own round its buttons. */
+export const ROW_GAP = 0.2
+
+/** The air inside a frame, above and below what it holds: the editor draws none, and the buttons touched the line. */
+export function framePad(surface: RenderSurface): { paddingY?: number } {
+  return surface === 'vscode' ? { paddingY: 0.4 } : {}
+}
+
+/** A row's name, in the column of names. */
+export function rowName({ Box, Text }: UI, surface: RenderSurface, name: string): RenderElement {
+  return (
+    <Box width={10} flexShrink={0} {...(surface === 'vscode' ? LEVEL : {})}>
+      <Text dimColor>{name}</Text>
+    </Box>
+  )
+}
+
+/** One thing in a row, a choice or a few words, level with the row's name. Words may shrink, to wrap in a narrow panel. */
+export function levelled({ Box }: UI, surface: RenderSurface, key: string, held: RenderElement, flexShrink = 0): RenderElement {
+  if (surface !== 'vscode') return held
+  return (
+    <Box key={`level:${key}`} {...LEVEL} flexShrink={flexShrink}>
+      {held}
+    </Box>
+  )
+}
 
 /** What a clear area holds first: more unbreakable blanks than any box round one is wide. */
 const BLANKS = '\u00a0'.repeat(60)
@@ -266,12 +133,8 @@ export function clickArea({ Markdown }: UI, key: string, name: string, onPress: 
   return <Markdown key={key} text={`# [${BLANKS}${name.replace(/ /g, '\u00a0')}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
 }
 
-/**
- * The greys of the Advanced section in the desktop app: its banner, and the fainter one behind an
- * explanation. See-through, so they show on a light page and a dark one alike.
- */
+/** The grey of the Advanced banner in the desktop app: see-through, so it shows on a light page and a dark one alike. */
 const BANNER = '#80808033'
-const FAINT = '#8080801a'
 
 /**
  * The settings few people need, folded away under a banner as wide as the menu, in the menu and
@@ -283,18 +146,19 @@ const FAINT = '#8080801a'
  * button would look like part of it and do nothing: an icon and the name, with a clear area to
  * click over them (`clickArea`).
  */
-export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElement[], isOpen: boolean, toggle: () => void): RenderElement {
+export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElement[], isOpen: boolean, toggle: () => void, rowGap: number): RenderElement {
   const { Box, Button, Text } = ui
   const isDesktop = surface === 'desktop'
   const Svg = isDesktop && 'Svg' in ui ? ui.Svg : undefined
   const arrow = isOpen ? '▾' : '▸'
   if (surface === 'vscode' && 'Svg' in ui) {
     return (
-      <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0}>
-        <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
+      <Box key="advanced" flexDirection="column" rowGap={isOpen ? rowGap : 0}>
+        {/* As tall as any row, so the rows stay level with those of a group beside it. */}
+        <Box flexDirection="row" flexWrap="nowrap" alignItems="center" minHeight={LEVEL.minHeight}>
           <Box width={0} flexShrink={0}>
-            <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} alignItems="center" columnGap={0.5}>
-              <ui.Svg source={iconSvg(isOpen ? 'chevron-down' : 'chevron-right')} alt=" " width={16} height={16} />
+            <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} alignItems="center" columnGap={1}>
+              <ui.Svg source={iconSvg(isOpen ? 'chevron-down' : 'chevron-right', { size: 10, viewBox: CHEVRON })} alt=" " width={10} height={10} />
               <Text>Advanced</Text>
             </Box>
           </Box>
@@ -310,7 +174,7 @@ export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElem
     )
   }
   return (
-    <Box key="advanced" flexDirection="column" rowGap={isOpen ? 1 : 0} marginTop="xs">
+    <Box key="advanced" flexDirection="column" rowGap={isOpen ? rowGap : 0} marginTop="xs">
       <Box
         flexDirection="column"
         {...(isDesktop
@@ -329,35 +193,92 @@ export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElem
   )
 }
 
+/** The narrowest a row's choices are drawn beside its name in the editor, in `ch`. */
+const CHOICES_WIDTH = 22
+
+/** How wide a group of settings is before it grows, in `ch`: its longest row, or in a terminal the colours on two lines. */
+const GROUP_WIDTH = { vscode: 39, terminal: 49 }
+
+/**
+ * The settings' three groups, arranged by the room there is, with no width to compare: each is a
+ * box of one width that grows, in a row that wraps. So they stand three across in a wide panel, as
+ * under the editor, two in a middling one, and one under another in a side bar, at once as it is
+ * dragged; and being alike, their columns line up.
+ *
+ * The desktop app's and the phone's buttons are of a width not known here: there the first two take
+ * what they need, and the advanced ones have the whole row.
+ */
+export function settingsGroups(
+  { Box }: UI,
+  surface: RenderSurface,
+  reading: RenderElement[],
+  looks: RenderElement[],
+  advanced: RenderElement,
+  rowGap: number,
+): RenderElement {
+  if (surface !== 'vscode' && surface !== 'terminal') {
+    return (
+      <Box key="groups" flexDirection="column" rowGap={rowGap}>
+        <Box flexDirection="row" flexWrap="wrap" columnGap={4} rowGap={rowGap}>
+          <Box flexDirection="column" rowGap={rowGap} minWidth={26}>
+            {reading}
+          </Box>
+          <Box flexDirection="column" rowGap={rowGap} flexGrow={1} flexShrink={1}>
+            {looks}
+          </Box>
+        </Box>
+        {advanced}
+      </Box>
+    )
+  }
+  const group = (key: string, held: RenderElement | RenderElement[]) => (
+    <Box key={`group:${key}`} flexDirection="column" rowGap={rowGap} width={GROUP_WIDTH[surface]} flexGrow={1} flexShrink={1}>
+      {held}
+    </Box>
+  )
+  return (
+    <Box key="groups" flexDirection="row" flexWrap="wrap" alignItems="flex-start" columnGap={3} rowGap={rowGap}>
+      {group('reading', reading)}
+      {group('looks', looks)}
+      {group('advanced', advanced)}
+    </Box>
+  )
+}
+
+/**
+ * How the field for a colour's code is worked: `say` tells of a wrong one, and `open`, where a
+ * field would have no keys, opens the panel on the one there, which `isFirst` marks: it is brought
+ * into view, and says to click it, as after a press under a reply the prompt keeps the keys.
+ */
+type CodeField = { say: (text: string) => void; isFirst?: boolean; open?: () => Promise<unknown> }
+
 /**
  * The settings as rows, in three groups: what is read and by whom, how it is shown, and the
- * advanced ones, which `advancedSection` folds away. In the
- * `/readalong` panel (`isPanel`) the voices say their accent, a field takes a colour's hex code,
- * and a sample sentence shows the highlight as it will look.
+ * advanced ones, which `advancedSection` folds away. The gear menu and the `/readalong` panel
+ * show the same rows. A row says what it is in a word, and an advanced one in a few: the README
+ * explains them.
  */
 export function settingsRows(
   ui: UI,
   surface: RenderSurface,
   now: Now,
   picks: Picks,
-  isPanel: boolean,
-  say: (text: string) => void = () => undefined,
+  code: CodeField,
 ): { reading: RenderElement[]; looks: RenderElement[]; advanced: RenderElement[] } {
   const { Box, Button, Text, Input } = ui
 
   /**
    * A row's name, then its choices in a box of their own: where the reply or the panel is too
    * narrow for them all, the rest go under the first choice, not under the name. The name stays
-   * by the first line of choices; `drop`, in lines, brings it level with them in the editor, whose
-   * buttons are taller than its text.
+   * by the first line of choices. `hint`, a few quiet words after them, says what they are about.
+   * In the editor, where the choices would have under `CHOICES_WIDTH`, they go under the name.
    */
-  const named = (key: string, name: string, choices: RenderElement[], drop = BUTTON_DROP): RenderElement => (
-    <Box key={`row:${key}`} flexDirection="row" flexWrap="nowrap" alignItems={surface === 'desktop' ? 'center' : 'flex-start'} columnGap={1}>
-      <Box width={10} flexShrink={0} {...(surface === 'vscode' ? { paddingTop: drop } : {})}>
-        <Text dimColor>{name}</Text>
-      </Box>
-      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} flexGrow={1} flexShrink={1}>
+  const named = (key: string, name: string, choices: RenderElement[], hint?: string): RenderElement => (
+    <Box key={`row:${key}`} flexDirection="row" flexWrap={surface === 'vscode' ? 'wrap' : 'nowrap'} alignItems={surface === 'desktop' ? 'center' : 'flex-start'} columnGap={1}>
+      {rowName(ui, surface, name)}
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={surface === 'vscode' ? 0.6 : 1} flexGrow={1} flexShrink={1} {...(surface === 'vscode' ? { width: CHOICES_WIDTH } : {})}>
         {choices}
+        {hint === undefined ? null : levelled(ui, surface, `${key}:hint`, <Text key={`${key}:hint`} dimColor>{hint}</Text>, 1)}
       </Box>
     </Box>
   )
@@ -375,6 +296,7 @@ export function settingsRows(
     choices: ReadonlyArray<readonly [T, string]>,
     value: T,
     pick: (value: T) => Promise<void>,
+    hint?: string,
   ): RenderElement =>
     named(
       key,
@@ -384,14 +306,18 @@ export function settingsRows(
         // only its colour changes, so a press restyles the button in place instead of replacing
         // it, which shifted the panel's scroll; not bold, which would widen it and move the rest.
         const isChosen = choice === value
-        return (
+        return levelled(
+          ui,
+          surface,
+          `${key}:${word}`,
           <Button key={`${key}:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void pick(choice)}>
             <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
               {word}
             </Text>
-          </Button>
+          </Button>,
         )
       }),
+      hint,
     )
   const onOff = [
     [true, 'On'],
@@ -399,7 +325,7 @@ export function settingsRows(
   ] as const
 
   // The three voices by name; a voice of the user's own set in /config, by its id, after them.
-  const voices: Array<readonly [string, string]> = VOICES.map(v => [v.id, isPanel ? `${v.name}, ${v.kind}` : v.name] as const)
+  const voices: Array<readonly [string, string]> = VOICES.map(v => [v.id, v.name] as const)
   if (!VOICES.some(v => v.id === now.voice)) voices.push([now.voice, now.voice])
 
   /**
@@ -407,16 +333,18 @@ export function settingsRows(
    * matches is offered as one more swatch, at the end.
    *
    * In the editor a swatch is its colour and nothing else: a box of that colour, with a clear
-   * area to click over it (`clickArea`). Its border, which it needs to be rounded, is drawn in the
-   * panel's colour, or around the swatch in force in the text colour, a ring that marks it.
+   * area to click over it (`clickArea`). The one in force has a border in the text colour, which
+   * alone is lost on a light swatch, and the dot below. The dot sits in a box of no width before
+   * the clear area, so it is under it, and takes no click. `alignItems` keeps the clear area its own
+   * height: squeezed to the box's, it scrolls, and the editor draws a scrollbar over the colour.
    *
-   * Elsewhere the colour is a chip inside the button, beside its name. The one in force holds a
-   * dot in an ink readable on it; every chip holds a dot, the rest drawn in the chip's own colour,
-   * so a pick changes colours, never widths.
+   * Elsewhere the colour is a chip inside the button, beside its name. Everywhere the one in force
+   * holds a dot in an ink readable on it; every chip holds a dot, the rest drawn in the chip's own
+   * colour, so a pick changes colours, never widths.
    */
   const isEditor = surface === 'vscode'
   const chip = surface === 'terminal' ? ' ● ' : ' • '
-  const nowHex = colorHex(now.color)
+  const nowHex = colorHex(now.highlightColor)
   const swatches: ReadonlyArray<readonly [string, string, string]> = [
     ...Object.entries(COLORS).map(([name, hex]) => [name, name.charAt(0).toUpperCase() + name.slice(1), hex] as const),
     ...(Object.values(COLORS).some(hex => hex === nowHex) ? [] : [[nowHex, nowHex, nowHex] as const]),
@@ -426,28 +354,53 @@ export function settingsRows(
     'Colour',
     swatches.map(([value, word, hex]) => {
       const isChosen = hex === nowHex
-      return isEditor && !isPanel ? (
-        <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} width={CONTROL_WIDTH} height={1} flexShrink={0} overflow="hidden">
-          {clickArea(ui, `color:${word}`, word, () => void picks.color(value))}
-        </Box>
-      ) : (
-        <Button key={`color:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void picks.color(value)}>
+      if (isEditor) {
+        return levelled(
+          ui,
+          surface,
+          `color:${word}`,
+          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : hex} flexWrap="nowrap" alignItems="flex-start" width={SWATCH_WIDTH} height={1} flexShrink={0} overflow="hidden">
+            <Box width={0} flexShrink={0}>
+              <Box width={SWATCH_WIDTH} flexShrink={0} justifyContent="center">
+                <Text color={isChosen ? inkOn(hex) : hex}>●</Text>
+              </Box>
+            </Box>
+            {clickArea(ui, `color:${word}`, word, () => void picks.highlightColor(value))}
+          </Box>,
+        )
+      }
+      return levelled(
+        ui,
+        surface,
+        `color:${word}`,
+        <Button key={`color:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void picks.highlightColor(value)}>
           <Text backgroundColor={hex} color={isChosen ? inkOn(hex) : hex}>
             {chip}
           </Text>
-          {isEditor ? null : (
-            <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
-              {word}
-            </Text>
-          )}
-        </Button>
+          <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
+            {word}
+          </Text>
+        </Button>,
       )
     }),
-    isEditor && !isPanel ? SWATCH_DROP : BUTTON_DROP,
   )
 
   const reading = [
-    row('autoRead', 'Auto-read', onOff, now.autoRead, picks.autoRead),
+    // Two settings in one row, as the second means nothing without the first.
+    row(
+      'autoRead',
+      'Auto-read',
+      [
+        ['answers', 'Answers'],
+        ['all', 'All'],
+        ['off', 'Off'],
+      ] as const,
+      !now.autoRead ? 'off' : now.readUpdates ? 'all' : 'answers',
+      async value => {
+        if (value !== 'off') await picks.readUpdates(value === 'all')
+        await picks.autoRead(value !== 'off')
+      },
+    ),
     row(
       'chime',
       'Chime',
@@ -474,6 +427,8 @@ export function settingsRows(
       now.highlight,
       picks.highlight,
     ),
+    // Beside the highlight, which is what it colours.
+    colorRow,
     row(
       'follow',
       'Follow',
@@ -494,94 +449,68 @@ export function settingsRows(
       now.unread,
       picks.unread,
     ),
-    colorRow,
   ]
-  if (isPanel) {
-    // A colour of one's own: its hex code, typed; one that is not a colour is said so, and kept out.
-    const useHex = (typed: string) => {
-      const hex = hexColor(typed)
-      if (hex === undefined) return say(`"${typed.trim()}" is not a colour: type # and six hex digits, such as #FFB3C7`)
-      void picks.color(hex)
-    }
-    const lit = now.highlight === 'off' ? {} : litBy(now.highlight, now.color)
-    looks.push(
-      <Box key="row:custom" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-        <Box width={10} flexShrink={0}>
-          <Text dimColor>Your own</Text>
-        </Box>
-        <Input key="custom-color" placeholder="type a hex code such as #FFB3C7, then Enter" submitLabel="use it" onSubmit={useHex} />
-      </Box>,
-      <Box key="row:sample" flexDirection="row" flexWrap="wrap" columnGap={1}>
-        <Box width={10} flexShrink={0}>
-          <Text dimColor>Looks like</Text>
-        </Box>
-        <Text>
-          {'A reply is read like this: '}
-          <Text {...lit}>the sentence being read is marked</Text>
-          {/* What follows the mark is the sample's text still to read: drawn as the setting draws it. */}
-          <Text {...(now.unread === 'dim' ? { dimColor: true } : {})}>
-            {`${now.highlight === 'off' ? ' (the highlight is off)' : ''}${now.unread === 'dim' ? ', and the rest is dim.' : now.highlight === 'off' ? '.' : ', and the mark moves on.'}`}
-          </Text>
-        </Text>
-      </Box>,
-    )
+  // A colour of one's own: its hex code, typed; one that is not a colour is said so, and kept out.
+  const useHex = (typed: string) => {
+    const hex = hexColor(typed)
+    if (hex === undefined) return code.say(`"${typed.trim()}" is not a colour: type # and six hex digits, such as #FFB3C7`)
+    void picks.highlightColor(hex)
   }
-  /** An advanced setting: its row, and under it, set apart, what each choice does and when to want it. */
-  const explained = (key: string, setting: RenderElement, choices: ReadonlyArray<readonly [string, string]>): RenderElement => (
-    <Box key={`explained:${key}`} flexDirection="column" rowGap="xs">
-      {setting}
-      <Box
-        flexDirection="column"
-        rowGap="xs"
-        {...(surface === 'desktop' ? { backgroundColor: FAINT, borderStyle: 'round', borderDimColor: true, paddingX: 'sm', paddingY: 'xs' } : { paddingLeft: 2 })}
-      >
-        {choices.map(([word, why]) => (
-          <Text key={word} dimColor>
-            <Text weight="bold">{word}</Text>
-            {` ${why}`}
-          </Text>
-        ))}
-      </Box>
-    </Box>
-  )
   const advanced = [
-    explained(
+    // Here rather than under Auto-read: one more row there cuts the panel's last line, its keys, off in a terminal.
+    row('alert', 'Alert', onOff, now.alert, picks.alert, 'if Claude waits'),
+    row(
       'micPause',
-      row(
-        'micPause',
-        'Microphone',
-        [
-          [true, 'Pause'],
-          [false, 'Ignore'],
-        ] as const,
-        now.micPause,
-        picks.micPause,
-      ),
+      'Microphone',
       [
-        ['Pause', 'stops the reading when an app starts using your microphone, so it does not talk over your dictation or a call. Press play to carry on.'],
-        ['Ignore', 'reads on, whatever is listening. Some apps, especially AI tools, start listening on their own: choose this if your readings keep pausing when you are not speaking.'],
-      ],
+        [true, 'Pause'],
+        [false, 'Ignore'],
+      ] as const,
+      now.micPause,
+      picks.micPause,
+      'if an app listens',
     ),
-    explained(
+    row(
       'cues',
-      row(
-        'cues',
-        'Skipped',
-        [
-          [true, 'Say'],
-          [false, 'Silent'],
-        ] as const,
-        now.cues,
-        picks.cues,
-      ),
+      'Skipped',
       [
-        ['Say', 'says what is shown but not read aloud, in a word or two: code, 3 lines; table, 4 rows; link. A list item says its number, or whether its box is ticked.'],
-        ['Silent', 'passes over all of it.'],
-      ],
+        [true, 'Say'],
+        [false, 'Silent'],
+      ] as const,
+      now.cues,
+      picks.cues,
+      'code, tables, links',
     ),
-    explained('letters', row('letters', 'Letters', onOff, now.letters, picks.letters), [
-      ['On', 'lets a letter sent alone from the prompt work the player: r reads the last answer; p, b, n, s and w work while a reply is read.'],
-      ['Off', 'sends every letter to Claude. Choose this if you often answer it with one; /readalong has the same letters, except w.'],
+    // The player's switch, for a terminal, whose clicks reach the player in one of its two layouts alone.
+    ...(surface === 'terminal'
+      ? [
+          row(
+            'view',
+            'Long reply',
+            [
+              ['window', 'Window'],
+              ['whole', 'Whole'],
+            ] as const,
+            now.view,
+            picks.view,
+          ),
+        ]
+      : []),
+    named('custom', 'Own colour', [
+      levelled(
+        ui,
+        surface,
+        'custom',
+        code.open === undefined ? (
+          <Box key="custom" width={26}>
+            <Input key="custom-color" placeholder={code.isFirst === true ? 'Click, then #FFB3C7' : '#FFB3C7'} submitLabel="Use" onSubmit={useHex} {...(code.isFirst === true ? { autoFocus: true } : {})} />
+          </Box>
+        ) : (
+          <Button key="custom:open" dimColor label="Type a code…" onPress={code.open}>
+            <Text dimColor>Type a code…</Text>
+          </Button>
+        ),
+      ),
     ]),
   ]
   return { reading, looks, advanced }

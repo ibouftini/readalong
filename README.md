@@ -26,7 +26,8 @@ https://github.com/user-attachments/assets/76444693-7ebb-4487-913f-2472cd2c63d1
 
 Before you start, check that you have:
 
-- **An up-to-date Claude Code** on Windows, macOS or Linux.
+- **Claude Code 2.1.337 or later** on Windows, macOS or Linux. Run `claude --version` to check, and
+  `claude update` to update it.
 - **Git**, because Claude Code downloads plugins from GitHub with it. Run `git --version` to check.
   [Without Git](#without-git), you can still install from a download.
 - **Room for the voice.** It is a one-time download of about 400 MB and takes about 800 MB on disk.
@@ -158,17 +159,31 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **Long replies.** A reply of more than ten lines is shown in a small window while it is read.
   Whole lines move up as the reading goes on, so the sentence being read stays in view. ▲ and ▼ show
   that there is more above or below. **Show the whole reply** in the player turns this off, and
-  readalong remembers that choice.
-- **Auto-read.** Turn it on in the gear menu to have each answer read when Claude finishes it. A
-  short chime plays first. An answer that finishes while you listen to another one does not cut it
+  readalong remembers that choice. In a terminal, it is also under **Advanced** in the settings.
+- **Auto-read.** Pick **Answers** in the gear menu to have each answer read when Claude finishes it.
+  A short chime plays first. An answer that finishes while you listen to another one does not cut it
   off: you hear its chime, and you can play it afterwards.
+- **While Claude works.** Pick **All** under Auto-read to also hear what Claude writes between two
+  steps, such as "I found the bug, now fixing it". These updates have no chime. If Claude writes
+  faster than the voice reads, you hear the newest update next, and the others are skipped. When the
+  answer is ready, the update ends with its current sentence. Stop silences the updates until the
+  answer.
 - **Chime.** Pick **Rise** (two quick notes going up), **Ripple** (a short run of notes), **Chord**
   (one low chord) or **Off**. You hear each one as you pick it.
+- **Alert.** To be called when Claude is waiting for you, open **Advanced** in the gear menu and turn
+  **Alert** on. When a permission prompt or a question opens, the voice says so within a few seconds:
+  "Claude is waiting for your OK to run git." It stops as soon as you answer. If you don't, it calls
+  once more after 5 minutes, and no more after that.
+- **What an alert says.** Only the name of the program, file or connector, never the rest of a command,
+  so read the prompt before you accept. If a command does more than run one program, you just hear "to
+  run a command". A short question is read out, in its own language. When several sessions are open,
+  the alert starts with the project's folder name. It never talks over a reading: it comes between two
+  sentences, or once another session's reading or your microphone is done.
 - **Voices.** Heart (American woman), Emma (British woman) and Michael (American man) are three of
   the English voices of Kokoro, the voice model readalong uses. Pick one and it says its name. During
   a reading, the current sentence is read again in the new voice instead.
-- **Highlight.** The gear menu sets a marker or an underline, in one of six colours. `/readalong`
-  also takes a colour of your own, as a code such as `#FFB3C7`.
+- **Highlight.** The gear menu sets a marker or an underline, in one of six colours. For
+  a colour of your own, open **Advanced** and type its code, such as `#FFB3C7`.
 - **What is read.** File paths, line numbers, dates, prices, units and simple maths are read as words.
   Links are read by their text. Code blocks, tables, formulas on their own lines (`$$ … $$`) and
   web addresses are skipped, and the voice says so in a word or two: "code, 3 lines", "table, 4
@@ -176,9 +191,9 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   silence, open **Advanced** in the gear menu and pick **Silent** under Skipped.
 - **Microphone.** Sending a message stops the reading. A program that starts using your microphone,
   for dictation or a call, pauses it, and play goes on from the same sentence. An answer that
-  finishes during that time is not read automatically, but its loudspeaker button still works. To keep
-  reading whatever uses the microphone, open **Advanced** in the gear menu and pick **Ignore** under
-  Microphone.
+  finishes during that time is not read automatically, but its loudspeaker button still works. Some
+  apps, especially AI tools, listen on their own: if your readings keep pausing when you are not
+  speaking, open **Advanced** in the gear menu and pick **Ignore** under Microphone.
 - **Microphone on macOS.** On macOS 14.2 or later, Siri does not pause the reading. Apple's own
   dictation does, but it holds automatic reading for a minute at most: an answer that finishes later
   in a long dictation may be read while macOS mutes it.
@@ -195,26 +210,25 @@ mouse clicks never reach a plugin. Claude Code may pick either layout for each s
 `/tui fullscreen` once to keep the same one. Claude Code then restarts the session in that layout
 and keeps the conversation.
 
-In both layouts, the keyboard works too. Type a letter and press Enter:
-
-- `r` reads the last answer.
-- `b` goes back, `p` pauses or resumes, `n` skips ahead and `s` stops. In a long reply, `w` switches
-  between the small window and the whole reply. The player shows these letters while it reads.
-- These one-letter messages go to readalong only, and Claude Code shows a short note about it. Any
-  other message goes to Claude as usual and stops the reading. When nothing is being read, only `r` is
-  taken.
-- To answer Claude with one of these letters, pause first: while the reading is paused, only `p` and
-  `r` are taken. To send every letter to Claude, open **Advanced** in the settings and turn
-  **Letters** off.
+**`Ctrl+Space` plays and pauses**, in both layouts, as the space bar does in a video player: it reads
+the last answer, pauses it, then goes on. The message you are typing stays as it is. In VS Code's own
+terminal, or if your system uses `Ctrl+Space` for something else, press `Ctrl+X` then `L` instead.
 
 `/readalong` opens a panel with the reading controls, the speed, the settings of the gear menu and
-the voice's status. It works in both layouts, and from it you can install the voice (`i`) or stop it
-(`x`). Move with Tab or the arrow keys, select with Enter, close with Esc. In the fullscreen layout,
-it opens beside the conversation when the window is at least 110 columns wide.
+the voice's status. It works in both layouts. In it, single letters work: `p` pauses, `b` goes back,
+`n` skips ahead, `s` stops, `i` installs the voice and `x` stops it. Move with Tab or the arrow keys,
+select with Enter, close with Esc. In the fullscreen layout, it opens beside the conversation when the
+window is at least 110 columns wide.
+
+Up to version 0.3.0, a letter sent on its own, such as `p`, controlled the reading. Every letter now
+goes to Claude, so no answer of yours is lost.
+
+Claude Code gives plugins no shortcuts in the VS Code extension and the desktop app: use the buttons
+there.
 
 A long reply being read in a terminal:
 
-<img src="assets/terminal-reading.png" alt="A reply being read in a terminal: the player with its letters, the sentence being read marked and the rest dim, in a window with ▲ and ▼" width="760">
+<img src="assets/terminal-reading.png" alt="A reply being read in a terminal: the player with its shortcut, the sentence being read marked and the rest dim, in a window with ▲ and ▼" width="760">
 
 The `/readalong` panel during a reading:
 
@@ -223,7 +237,7 @@ The `/readalong` panel during a reading:
 ### With a screen reader
 
 In VS Code and the desktop app, every button has a name, such as "Read aloud" or "Next sentence". In
-a terminal, use the letters above and `/readalong`, which need no mouse. To hear only one voice at a
+a terminal, use `Ctrl+Space` and `/readalong`, which need no mouse. To hear only one voice at a
 time, pause your screen reader before you start a reading. This has not been tested yet by people who
 use a screen reader. If something gets in your way, please open an issue.
 
@@ -290,13 +304,14 @@ after picking it in the menu, the `/config` value is the one used.
 | `highlightColor` | `yellow` | `yellow`, `orange`, `red`, `green`, `teal`, `blue`, or `custom` |
 | `customColor` | | With `custom`: a hex code, `#RRGGBB` or `#RGB`, such as `#FFB3C7` |
 | `autoRead` | `false` | Read each answer when Claude finishes it |
+| `readUpdates` | `false` | With `autoRead`, also read what Claude writes between two steps while it works |
+| `alert` | `false` | Say aloud that Claude is waiting, when a permission prompt or a question opens |
 | `chimeSound` | `rise` | The chime before an answer is read automatically, or when an answer is ready while another is being read: `rise`, `ripple`, `chord`, or `off` |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
-| `letters` | `true` | Letters sent alone, such as `r` and `p`, control the reading. With `false`, they all go to Claude |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |
 | `voice` | `heart` | The English voice: `heart`, `emma`, `michael`, or `other` |
-| `otherVoice` | | With `other`: a voice name your speech server knows, such as `af_bella` for Kokoro |
+| `otherVoice` | | With `other`: a voice of your own speech server, such as `af_bella` on one with all of Kokoro's voices |
 | `server` | `http://127.0.0.1:8881` | Where the speech is made: the readalong voice, or the address of your own speech server |
 | `startCommand` | `auto` | `auto` starts the readalong voice, `none` starts nothing. With your own server, any other value is run as a shell command to start it |
 
@@ -320,7 +335,7 @@ is running, for how long and for how many sessions. It can also stop it.
 
 | | |
 |---|---|
-| **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read on, it also starts when Claude begins an answer, if it had stopped, so the answer is heard as soon as it ends. Opening VS Code or a terminal without Claude Code does not start it. |
+| **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read on, it also starts when Claude begins an answer, if it had stopped, so the answer is heard as soon as it ends. With the alert on, it also starts when there is an alert to say. Opening VS Code or a terminal without Claude Code does not start it. |
 | **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
 | **Uses** | About 800 MB of memory while it runs. It uses the processor only while it makes speech. |
 | **Listens** | Only on your own computer, at `127.0.0.1:8881` (set `READALONG_PORT` to change the port). Playing sound needs a key stored in its folder, which only your user can read, so a web page or another user on the computer cannot make it speak. Without the key, a program can only ask whether the voice is running, or have text turned into a sound file. |

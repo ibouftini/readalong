@@ -29,18 +29,17 @@ import type { EngineInterface, Timer } from 'claude-code'
 import type { Phase } from '../types'
 import { offerInstall } from './install'
 import type { Spoken } from './language'
-import { call, ensureUp, isOwnServer, place } from './service'
+import { pick, settingNow, settingsNow } from './picks'
+import { call, ensureUp, isOwnServer, place, playOut } from './service'
 import type { Answer, Problem } from './service'
-import { voiceFor } from './state'
+import { speedsWith, voiceFor } from './state'
 import type { Chime, Settings } from './state'
 
 type $ = EngineInterface
 
 // The engine reads each file's state values off its source, so each file names its own.
 const player = atom({ plugin: 'readalong', key: 'player' } as const, null)
-const pickedSpeed = atom({ plugin: 'readalong', key: 'speed' } as const, null)
 const frame = atom({ plugin: 'readalong', key: 'frame' } as const, 0)
-const followState = atom({ plugin: 'readalong', key: 'follow' } as const, null)
 
 /** Sentences made ahead of the one being read. */
 const AHEAD = 2
@@ -98,7 +97,19 @@ type Run = {
   isDeciding: boolean
   /** The reading's name for the service, which knows which reading is heard by it. */
   owner: string
+  /** Whether this is a message from the middle of Claude's work (updates.ts): it ends in silence where an answer would say why, or wait. */
+  isUpdate: boolean
+  /** The last sentence to read, by its index: the reply's own, or an earlier one for an update that gives way. */
+  last: number
+  /** Settled once the reading is over and the voice let go: whether it was read to its end. */
+  ended: Promise<boolean>
+  end: (isWhole: boolean) => void
+  /** What is to be said before its next sentence, if anything. */
+  aside?: Aside
 }
+
+/** Something said between two sentences of a reading, by its clips; settled once it is said, or cannot be. */
+type Aside = { clips: readonly string[]; isSounding: boolean; settle: (isSaid: boolean) => void }
 
 let run: Run | null = null
 
@@ -135,7 +146,8 @@ export function sentenceNow(): Line | undefined {
  * With `yields`, as for an answer read automatically, it reads only when nothing else is being
  * heard, in this session or another: otherwise it plays the chime alone, if it has one, so the
  * listener knows another answer is ready without losing the one being read, and reads nothing.
- * The answer itself, played before it was all written, is read on to its end.
+ * The answer itself, played before it was all written, is read on to its end. With `isUpdate`, for
+ * a message from the middle of Claude's work, a reading that cannot be had ends in silence.
  *
  * The reading is this session's from the moment it is asked for, the voice starting included:
  * a stop, a message sent, or a newer reading ends it there, and nothing of it is heard after.
@@ -148,7 +160,7 @@ export async function start(
   speech: readonly Line[],
   speed: number,
   voice: string,
-  options: { chime?: Chime; yields?: boolean; from?: number } = {},
+  options: { chime?: Chime; yields?: boolean; from?: number; isUpdate?: boolean } = {},
 ) {
   const early = options.yields === true && run !== null && run.mark === mark && isUnderWay(run) ? run : null
   if (early !== null && early.speech.length === speech.length && early.speech[speech.length - 1]?.speech === speech[speech.length - 1]?.speech) return
@@ -161,8 +173,15 @@ export async function start(
     if (run !== null) await close($, run)
     return
   }
+  let end = (_: boolean) => {}
+  const ended = new Promise<boolean>(resolve => (end = resolve))
   const r: Run = {
     owner: crypto.randomUUID(),
+    // One played by hand before it was all written stays the listener's own.
+    isUpdate: options.isUpdate === true && early === null,
+    last: speech.length - 1,
+    ended,
+    end,
     isClaimed: false,
     chime: early === null ? (options.chime ?? 'off') : 'off',
     isDeciding: options.yields === true,
@@ -194,6 +213,57 @@ export async function start(
   void loop($, r)
 }
 
+/** Whether this session is reading something, or about to: not while paused. */
+export function isReadingOn(): boolean {
+  return run !== null && !run.isClosed && !isPaused(run)
+}
+
+/**
+ * Has `clips` said before the next sentence of the reading under way, in its turn of the voice, so
+ * it is not talked over and goes on where it was. False when the reading ended or paused first.
+ */
+export function sayBetween(clips: readonly string[]): Promise<boolean> {
+  const r = run
+  if (r === null || !isReadingOn()) return Promise.resolve(false)
+  return new Promise(settle => (r.aside = { clips, isSounding: false, settle }))
+}
+
+/** Takes back what `sayBetween` was to say, cutting it off if it is being said; the reading goes on. */
+export async function dropBetween($: $) {
+  const r = run
+  if (r?.aside === undefined) return
+  const { isSounding } = r.aside
+  dropAside(r)
+  if (isSounding) await hush($, r)
+}
+
+function dropAside(r: Run, isSaid = false) {
+  const aside = r.aside
+  r.aside = undefined
+  aside?.settle(isSaid)
+}
+
+/** Says a reading's aside, unless it is taken back or the reader moves on meanwhile. Gives how its last sound ended. */
+async function sayAside($: $, r: Run, aside: Aside): Promise<string> {
+  const { token } = r
+  let ended = 'done'
+  aside.isSounding = true
+  for (const clip of aside.clips) {
+    if (ended !== 'done' || r.aside !== aside || token !== r.token) break
+    ended = await playOut($, clip, r.owner, r.s.player)
+  }
+  if (r.aside === aside) dropAside(r, !isUnheard(ended))
+  return ended
+}
+
+/**
+ * Whether what ended so is still to be said: stopped for a microphone, or kept from starting by
+ * another reading. One that a reading cut off (`taken`) is not: someone here just pressed play.
+ */
+export function isUnheard(ended: string): boolean {
+  return ended === 'mic' || ended === 'not-heard'
+}
+
 /** Whether a reading is being listened to: asked for or already heard, and not paused. */
 function isUnderWay(r: Run): boolean {
   return r.id !== HELLO && !r.isClosed && !r.isDeciding && !isPaused(r)
@@ -218,7 +288,7 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     if (isPaused(r)) return false
-    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true, ignores_mic: !(await pausesForMic($, r.s)) })
+    const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true, ignores_mic: !(await settingNow($, r.s, 'micPause')) })
     const isGranted = claimed.ok && claimed.data.granted === true
     if (r.isClosed || isPaused(r)) {
       // Ended or paused while it asked: a reading that does not play holds no voice.
@@ -229,7 +299,7 @@ async function decide($: $, r: Run): Promise<boolean> {
       // Another session's reading is heard: only the chime says this answer is ready. A
       // microphone recording hears no chime either. A claim that could not be asked reads
       // nothing: read anyway, it would take the voice from a reading being heard.
-      if (claimed.ok && claimed.data.reason !== 'mic') {
+      if (claimed.ok && claimed.data.reason !== 'mic' && !r.isUpdate) {
         if (r.chime !== 'off') void chimeOver($, r.s, r.chime, r.owner).catch(() => undefined)
         $.ui.toast('This answer is ready, and not read: another session is being read aloud')
       }
@@ -287,12 +357,19 @@ export async function step($: $, delta: number) {
 
 /** Changes the speed, keeps it for later sessions, and says the current sentence again at it. */
 export async function setSpeed($: $, s: Settings, speed: number) {
-  await update($, pickedSpeed, () => speed)
-  await $.store.set('speed', { value: speed, configured: s.speed })
+  await pick($, s, 'speed', speed)
   const r = run
   if (r === null || r.speed === speed) return
   r.speed = speed
   await restartSentence($, r)
+}
+
+/** The next speed up or down of those the player offers, worked out as the press lands, so two quick presses both count. */
+export async function nudgeSpeed($: $, s: Settings, by: number) {
+  const { speed } = await settingsNow($, s)
+  const speeds = speedsWith(speed)
+  const wanted = speeds[speeds.indexOf(speed) + by]
+  if (wanted !== undefined) await setSpeed($, s, wanted)
 }
 
 /**
@@ -318,15 +395,6 @@ export async function applyMicPause($: $, isPausing: boolean) {
   if (r !== null && r.isClaimed) await call($, '/v1/mic', { owner: r.owner, ignores_mic: !isPausing })
 }
 
-/**
- * Whether a microphone in use pauses the reading: as last picked, unless its configured value
- * changed since. Read from `$.store`, where a pick is kept, as auto-read is (settings.tsx says why).
- */
-async function pausesForMic($: $, s: Settings): Promise<boolean> {
-  const kept = (await $.store.get('micPause')) as { value?: unknown; configured?: unknown } | undefined
-  return typeof kept?.value === 'boolean' && kept.configured === s.micPause ? kept.value : s.micPause
-}
-
 async function restartSentence($: $, r: Run) {
   r.token += 1
   r.word = null
@@ -342,15 +410,47 @@ async function restartSentence($: $, r: Run) {
 /** The id a voice saying hello reads under: no reply's, so no reply shows a player for it. */
 const HELLO = ''
 
+/** How many times stop was pressed, which silences the rest of a turn's updates too (updates.ts). */
+let stops = 0
+export const stopsSoFar = () => stops
+
+/** Ends the reading because the listener pressed stop. */
 export async function stop($: $) {
+  stops += 1
+  await leave($)
+}
+
+/** Ends the reading because the listener moved on: nothing after it is silenced. */
+export async function leave($: $) {
   if (run !== null) await close($, run)
 }
 
-/** The speed to read at: the one picked in the player, unless the configured speed changed since. */
-export async function restoreSpeed($: $, s: Settings) {
-  const kept = (await $.store.get('speed')) as { value?: unknown; configured?: unknown } | undefined
-  const value = typeof kept?.value === 'number' && kept.configured === s.speed ? kept.value : null
-  await update($, pickedSpeed, () => value)
+/** Settles once the update being read is over, with whether it was read to its end; undefined when none is. */
+export async function updateEnd(): Promise<boolean | undefined> {
+  return run?.isUpdate === true ? run.ended : undefined
+}
+
+/** Whether an update must keep silent: a reading is open, even paused, but for its own, played by hand while it was being written. */
+export function isTaken(mark: string): boolean {
+  return run !== null && !(run.mark === mark && isUnderWay(run))
+}
+
+/** Has the update being read, if any, end after its first `count` sentences, or the one it is in when further on. */
+export function shortenUpdate(count: number) {
+  if (run?.isUpdate === true) run.last = Math.min(run.last, Math.max(run.index, count - 1))
+}
+
+/**
+ * Has the update being read, if any, make way for the answer: it ends with the sentence being
+ * heard, or at once when none is. One paused is left to `start`, and one that is itself the
+ * answer, by its `mark`, goes on.
+ */
+export async function finishUpdate($: $, mark: string) {
+  const r = run
+  if (r === null || !r.isUpdate || r.mark === mark || isPaused(r)) return
+  if (r.phase !== 'playing') return close($, r)
+  r.last = r.index
+  await r.ended
 }
 
 /** Clears what an earlier load of the module left: its player state. */
@@ -380,7 +480,13 @@ async function loop($: $, r: Run) {
     }
     let lost = -1
     while (!r.isClosed && !isPaused(r)) {
-      if (r.index >= r.speech.length) return void (await close($, r))
+      if (r.aside !== undefined && r.isClaimed) {
+        const ended = await sayAside($, r, r.aside)
+        if (ended === 'mic') return void (await giveWay($, r))
+        if (ended === 'taken' || ended === 'not-heard') return void (await yieldTo($, r))
+        continue
+      }
+      if (r.index > r.last) return void (await close($, r))
       const { token, index, speed, voice } = r
       const pending = clip($, r, index, speed, voice)
       if (!r.made.has(keyOf(index, speed, voice)) && r.phase !== 'starting' && r.phase !== 'loading') {
@@ -419,6 +525,7 @@ async function loop($: $, r: Run) {
     if (!r.isClosed) await fail($, r, String(err)).catch(() => undefined)
   } finally {
     r.isLooping = false
+    dropAside(r)
   }
 }
 
@@ -445,7 +552,7 @@ async function ready($: $, r: Run): Promise<boolean> {
 
 /** Takes the voice for this reading, over any other session's; false when the service could not be asked, and the reading has ended. */
 async function claim($: $, r: Run): Promise<boolean> {
-  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false, ignores_mic: !(await pausesForMic($, r.s)) })
+  const claimed = await call($, '/v1/claim', { owner: r.owner, yields: false, ignores_mic: !(await settingNow($, r.s, 'micPause')) })
   if (!claimed.ok) {
     if (r.isClosed) return false
     if (claimed.code === 'mic') await giveWay($, r)
@@ -495,9 +602,13 @@ async function playing($: $, r: Run, token: number, started: Answer, words: read
   return { error: error || `the sound ended as ${state || 'unknown'}` }
 }
 
-/** Another session's reading took the voice: this one holds still where it was, to resume from there. */
+/**
+ * Another session's reading took the voice: this one holds still where it was, to resume from
+ * there. An update ends instead, so the next one is read: its button reads on from its place.
+ */
 async function yieldTo($: $, r: Run) {
   if (r.isClosed) return
+  if (r.isUpdate) return close($, r)
   r.token += 1
   r.word = null
   r.isClaimed = false
@@ -567,22 +678,24 @@ async function work($: $, r: Run) {
   }
 }
 
+/** Asks the service for the audio of a line, in the voice of its language, with `voice` the one picked for English. */
+export async function makeClip($: $, s: Settings, line: Line | undefined, speed: number, voice: string, owner: string): Promise<Answer> {
+  return call($, '/v1/clips', {
+    input: line?.speech,
+    speed,
+    owner,
+    // A speech server of the user's own reads in the voice they named, whatever the language.
+    ...(isOwnServer(s, await place($))
+      ? { voice, upstream: s.server }
+      : { voice: voiceFor(line?.language ?? 'en', voice), lang: line?.language ?? 'en', ...(line?.english.length ? { english: line.english } : {}) }),
+  })
+}
+
 async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
   const problem = await (r.server ?? Promise.resolve(null))
   if (problem !== null) return { error: problem.error, problem }
   if (r.isClosed) return { isCancelled: true }
-  const p = await place($)
-  const own = isOwnServer(r.s, p)
-  const line = r.speech[job.index]
-  const made = await call($, '/v1/clips', {
-    input: line?.speech,
-    speed: job.speed,
-    owner: r.owner,
-    // A speech server of the user's own reads in the voice they named, whatever the language.
-    ...(own
-      ? { voice: job.voice, upstream: r.s.server }
-      : { voice: voiceFor(line?.language ?? 'en', job.voice), lang: line?.language ?? 'en', ...(line?.english.length ? { english: line.english } : {}) }),
-  })
+  const made = await makeClip($, r.s, r.speech[job.index], job.speed, job.voice, r.owner)
   if (made.ok) {
     const words = Array.isArray(made.data.words) ? made.data.words.filter((ms): ms is number => typeof ms === 'number' && ms >= 0) : []
     return { clip: String(made.data.clip ?? ''), words }
@@ -598,7 +711,7 @@ async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
 
 /** With the highlight following words and a server that times none, says so once: the sentence is lit instead. */
 async function sayUntimed($: $, r: Run) {
-  if (isUntimedSaid || ((await read($, followState)) ?? r.s.follow) !== 'word') return
+  if (isUntimedSaid || (await settingsNow($, r.s)).follow !== 'word') return
   isUntimedSaid = true
   const why = isOwnServer(r.s, await place($))
     ? `the speech server at ${r.s.server} sends no word timings`
@@ -610,7 +723,7 @@ async function sayUntimed($: $, r: Run) {
 async function reach($: $, r: Run, token: number, word: number) {
   if (token !== r.token || r.isClosed) return
   r.word = word
-  if (((await read($, followState)) ?? r.s.follow) === 'word') await publish($, r)
+  if ((await settingsNow($, r.s)).follow === 'word') await publish($, r)
 }
 
 /** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
@@ -643,13 +756,19 @@ async function hush($: $, r: Run) {
  * claim still on its way when this runs gives the voice back itself (claim, decide).
  */
 async function letGo($: $, r: Run) {
+  // Paused or stopped while an aside was being said: the person is there, and has heard it.
+  dropAside(r, r.aside?.isSounding)
   const wasClaimed = r.isClaimed
   r.isClaimed = false
   if (wasClaimed) await call($, '/v1/release', { owner: r.owner })
 }
 
-/** Says why the reading cannot go on, and ends it; a voice not installed is offered for install instead. */
+/**
+ * Says why the reading cannot go on, and ends it; a voice not installed is offered for install
+ * instead. An update says nothing: the turn's answer will, once, rather than each of them.
+ */
 async function fail($: $, r: Run, why: string, problem?: Problem) {
+  if (r.isUpdate) return close($, r)
   if (problem?.code === 'not-installed' || problem?.code === 'no-model') {
     await offerInstall($, r.id, !isOwnServer(r.s, await place($)))
   } else {
@@ -670,9 +789,13 @@ async function close($: $, r: Run) {
     if (r.index > 0 && r.index < r.speech.length) places.set(r.mark, { index: r.index, count: r.speech.length })
     if (places.size > PLACES_KEPT) places.delete(places.keys().next().value ?? '')
   }
-  // Its player goes, unless another reading shows its own there already.
-  await update($, player, p => (p?.id === r.id && p.mark === r.mark ? null : p))
-  await letGo($, r)
+  try {
+    // Its player goes, unless another reading shows its own there already.
+    await update($, player, p => (p?.id === r.id && p.mark === r.mark ? null : p))
+    await letGo($, r)
+  } finally {
+    r.end(r.index >= r.speech.length)
+  }
   void work($, r)
 }
 

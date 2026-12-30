@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { RenderSurface } from 'claude-code'
 import type { MockClock } from 'claude-code/testing'
 
-import { iconSvg } from '../hooks/icons'
+import { CHEVRON, iconSvg } from '../hooks/icons'
 import type { IconName } from '../hooks/icons'
 
 // Three sentences, then code that is never read.
@@ -145,6 +146,8 @@ function fakeMachine(
     /** How long the voice takes to start, and an update at session start to run, on the clock. */
     startMs?: number
     updateMs?: number
+    /** Where the session is drawn. */
+    surfaces?: RenderSurface[]
   } = {},
 ): Host {
   const state = { isInstalled: options.isInstalled ?? true, isUp: options.isUp ?? options.isInstalled ?? true }
@@ -206,6 +209,7 @@ function fakeMachine(
     value: { status, ok: status >= 200 && status < 300, headers: { 'content-type': 'application/json' }, text: JSON.stringify(data) },
   })
   mock.env(on, options.env ?? { HOME })
+  on('session.surfaces', () => ({ value: options.surfaces ?? ['terminal'] }))
   on('fs.exists', ($, e) => {
     host.checked.push(e.path)
     return { value: state.isInstalled }
@@ -553,13 +557,11 @@ test('the advanced settings are folded away until asked for, in the menu and the
   await press(ui, 'advanced:toggle')
   expect((await ui.find({ key: 'advanced:toggle' }))?.props.label).toBe('▾ Advanced')
   expect(await chosen(ui, 'micPause', ['Pause', 'Ignore'])).toBe('Pause')
-  // Under the setting, what each choice does, whichever is in force.
-  const isExplained = async () =>
-    (await ui.find({ type: 'Text', text: /^Pause stops the reading when an app starts using your microphone.*Press play to carry on/ })) !== undefined &&
-    (await ui.find({ type: 'Text', text: /^Ignore reads on.*AI tools.*choose this if your readings keep pausing/ })) !== undefined
-  expect(await isExplained()).toBe(true)
+  // Beside each, a few words on what it is about, whichever choice is in force; the README has the rest.
+  const hints = async () => (await ui.findAll({ type: 'Text', text: /^(if an app listens|code, tables, links)$/ })).length
+  expect(await hints()).toBe(2)
   await press(ui, 'micPause:Ignore')
-  expect(await isExplained()).toBe(true)
+  expect(await hints()).toBe(2)
   await press(ui, 'micPause:Pause')
 
   const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
@@ -571,6 +573,29 @@ test('the advanced settings are folded away until asked for, in the menu and the
   await ui.unmount()
 })
 
+test('the settings are three groups that stand side by side where there is room; how a long reply shows is a terminal\'s alone', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  for (const surface of ['vscode', 'terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...reply(), surface })
+    await press(ui, 'settings')
+    await press(ui, 'advanced:toggle')
+    // No width is compared: a row that wraps, of boxes all alike, which grow.
+    const groups = await Promise.all(['reading', 'looks', 'advanced'].map(key => ui.find({ key: `group:${key}` })))
+    if (surface === 'desktop') expect(groups).toEqual([undefined, undefined, undefined])
+    else {
+      expect((await ui.find({ key: 'groups' }))?.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' })
+      for (const group of groups) expect(group?.props).toMatchObject({ width: groups[0]?.props.width, flexGrow: 1, flexShrink: 1 })
+    }
+    expect((await ui.find({ key: 'view:Window' })) !== undefined).toBe(surface === 'terminal')
+    expect(await ui.find({ key: 'cues:Say' })).toBeDefined()
+    await press(ui, 'advanced:toggle')
+    await press(ui, 'settings')
+    await ui.unmount()
+  }
+})
+
 test('the Advanced banner has an arrow that turns as it opens: an icon in the editor and the desktop app, a character in a terminal', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
@@ -578,7 +603,7 @@ test('the Advanced banner has an arrow that turns as it opens: an icon in the ed
   for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...reply(), surface })
     const arrows = async () => [
-      ...(await ui.findAll({ type: 'Svg' })).map(icon => String(icon.props.source)).flatMap(svg => ['chevron-right', 'chevron-down'].filter(name => svg === iconSvg(name as IconName))),
+      ...(await ui.findAll({ type: 'Svg' })).map(icon => String(icon.props.source)).flatMap(svg => ['chevron-right', 'chevron-down'].filter(name => svg === iconSvg(name as IconName, surface === 'vscode' ? { size: 10, viewBox: CHEVRON } : {}))),
       ...(await ui.findAll({ type: 'Text', text: /^[▸▾]$/ })).map(text => text.text),
     ]
     await press(ui, 'settings')
@@ -613,6 +638,8 @@ test('in the editor no button lies over an icon or a colour, which it would hide
   for (const word of SWATCHES) {
     const box = await ui.find({ key: `swatch:${word}` })
     expect([box?.props.height, box?.props.overflow, typeof box?.props.width]).toEqual([1, 'hidden', 'number'])
+    // On one line the clear area is squeezed to the box's height, and the editor gives it a scrollbar.
+    expect(box?.props.flexWrap !== 'nowrap' || box.props.alignItems === 'flex-start').toBe(true)
   }
   await press(ui, 'stop')
   await ui.unmount()
@@ -1015,10 +1042,10 @@ test('the gear opens and closes the settings menu, under its own reply only', SL
   fakeMachine(on, clock)
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   const other = await $.ui.mount({ ...reply('msg-2'), surface: 'vscode' })
-  expect(await ui.find({ key: 'autoRead:On' })).toBeUndefined()
+  expect(await ui.find({ key: 'autoRead:Answers' })).toBeUndefined()
 
   await press(ui, 'settings')
-  expect(await chosen(ui, 'autoRead', ['On', 'Off'])).toBe('Off')
+  expect(await chosen(ui, 'autoRead', ['Answers', 'All', 'Off'])).toBe('Off')
   // The choice in force is labelled in Claude's orange.
   const off = await ui.findAll({ type: 'Text', text: 'Off' })
   expect(off.some(label => label.props.color === 'claude')).toBe(true)
@@ -1027,10 +1054,10 @@ test('the gear opens and closes the settings menu, under its own reply only', SL
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Yellow')
   expect(await chosen(ui, 'follow', ['Sentence', 'Word'])).toBe('Sentence')
   expect(await chosen(ui, 'voice', ['Heart', 'Emma', 'Michael'])).toBe('Heart')
-  expect(await other.find({ key: 'autoRead:On' })).toBeUndefined()
+  expect(await other.find({ key: 'autoRead:Answers' })).toBeUndefined()
 
   await press(ui, 'settings')
-  expect(await ui.find({ key: 'autoRead:On' })).toBeUndefined()
+  expect(await ui.find({ key: 'autoRead:Answers' })).toBeUndefined()
   await other.unmount()
   await ui.unmount()
 })
@@ -1042,16 +1069,16 @@ test('auto-read and the chime picked in the menu are remembered by a later sessi
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'settings')
-  await press(ui, 'autoRead:On')
+  await press(ui, 'autoRead:Answers')
   await press(ui, 'chime:Off')
-  expect(await chosen(ui, 'autoRead', ['On', 'Off'])).toBe('On')
+  expect(await chosen(ui, 'autoRead', ['Answers', 'All', 'Off'])).toBe('Answers')
   expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   // A new session starts with the menu closed and the picks kept.
-  expect(await ui.find({ key: 'autoRead:On' })).toBeUndefined()
+  expect(await ui.find({ key: 'autoRead:Answers' })).toBeUndefined()
   await press(ui, 'settings')
-  expect(await chosen(ui, 'autoRead', ['On', 'Off'])).toBe('On')
+  expect(await chosen(ui, 'autoRead', ['Answers', 'All', 'Off'])).toBe('Answers')
   expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
   await ui.unmount()
 })
@@ -1409,7 +1436,38 @@ test('the colour picked applies to the underline too', SLOW, async ($, on) => {
   await ui.unmount()
 })
 
-test('each colour is a swatch of its colour alone, the one in force ringed', SLOW, async ($, on) => {
+test('in the editor each name and each of its choices sit in boxes of one height, at the middle: level whatever a button measures', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'settings')
+  await press(ui, 'advanced:toggle')
+  const LEVEL = { flexDirection: 'column', justifyContent: 'center', minHeight: 1.5, flexShrink: 0 }
+  const rows: Record<string, string[]> = {
+    autoRead: ['Answers', 'All', 'Off'],
+    chime: CHIMES,
+    voice: ['Heart', 'Emma', 'Michael'],
+    highlight: ['Marker', 'Underline', 'Off'],
+    color: SWATCHES,
+    follow: ['Sentence', 'Word'],
+    unread: ['Dim', 'Plain'],
+    alert: ['On', 'Off'],
+    micPause: ['Pause', 'Ignore'],
+    cues: ['Say', 'Silent'],
+  }
+  for (const [key, words] of Object.entries(rows)) {
+    for (const word of words) expect((await ui.find({ key: `level:${key}:${word}` }))?.props).toMatchObject(LEVEL)
+  }
+  // The names: as many boxes of that height, ten columns wide, as there are rows.
+  const names = (await ui.findAll({ type: 'Box' })).filter(box => box.props.width === 10 && box.props.minHeight === LEVEL.minHeight)
+  expect(names.map(name => name.text)).toEqual(['Auto-read', 'Chime', 'Voice', 'Highlight', 'Colour', 'Follow', 'Unread', 'Alert', 'Microphone', 'Skipped', 'Own colour'])
+  for (const name of names) expect(name.props).toMatchObject(LEVEL)
+  await press(ui, 'settings')
+  await ui.unmount()
+})
+
+test('each colour is a swatch of its colour alone, the one in force ringed and dotted', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
@@ -1421,15 +1479,19 @@ test('each colour is a swatch of its colour alone, the one in force ringed', SLO
   const box = await ui.find({ key: 'swatch:Blue' })
   expect(box?.props.backgroundColor).toBe('#277DA1')
   expect(box?.props.borderStyle).toBe('round')
-  expect(box?.props.borderColor).toBe('background')
+  expect(box?.props.borderColor).toBe('#277DA1')
   expect(await ui.findAll({ type: 'Text', text: /^Blue$/ })).toEqual([])
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Yellow')
+  // A dot in every swatch, in its own colour but for the one in force, where it is readable.
+  const dots = async () => (await ui.findAll({ type: 'Text', text: /^●$/ })).map(dot => dot.props.color)
+  expect(await dots()).toEqual(['#F94144', '#F8961E', '#1B1B1B', '#90BE6D', '#43AA8B', '#277DA1'])
 
   // A dark swatch: the sentence marked in it with white text, the dot moved onto it.
   await press(ui, 'color:Blue')
   expect(await litColour(ui, S1)).toBe('#277DA1')
   expect((await styleOfText(ui, S1))?.color).toBe('#FFFFFF')
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Blue')
+  expect(await dots()).toEqual(['#F94144', '#F8961E', '#F9C74F', '#90BE6D', '#43AA8B', '#FFFFFF'])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -1487,7 +1549,7 @@ test('auto-read turned on in the menu reads the next answer, without the chime t
   on('turn.complete', (_, e) => ({ text: e.answer }))
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await press(ui, 'settings')
-  await press(ui, 'autoRead:On')
+  await press(ui, 'autoRead:Answers')
   await press(ui, 'chime:Off')
   await $.turn.complete(answered(ANSWER))
   await clock.settle()
@@ -1945,20 +2007,65 @@ test('/readalong offers the voices by name, and takes a colour by its hex code',
   mock.store(on)
   const host = fakeMachine(on, clock)
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
-  expect(await panel.find({ key: 'voice:Emma, British' })).toBeDefined()
+  expect(await panel.find({ key: 'voice:Emma' })).toBeDefined()
 
+  // The code is for the few: under Advanced.
+  expect(await panel.find({ key: 'custom-color' })).toBeUndefined()
+  await press(panel, 'advanced:toggle')
   await panel.input({ key: 'custom-color', text: '#ffb3c7' })
   expect(await panel.find({ key: 'color:#FFB3C7' })).toBeDefined()
-  // The sample sentence shows the colour picked.
-  expect(await litColour(panel, 'the sentence being read is marked')).toBe('#FFB3C7')
-  // What follows the mark in the sample is drawn as the text not read yet is: dim.
-  expect(await isDimText(panel, ', and the rest is dim.')).toBe(true)
-  await press(panel, 'unread:Plain')
-  expect(await isDimText(panel, ', and the mark moves on.')).toBe(false)
+  expect(await chosen(panel, 'color', [...SWATCHES, '#FFB3C7'])).toBe('#FFB3C7')
 
   await panel.input({ key: 'custom-color', text: 'pink' })
   expect(host.toasts.some(text => /"pink" is not a colour/.test(text))).toBe(true)
   await panel.unmount()
+})
+
+test('the gear menu takes a colour by its code too; in a terminal, where a field under a reply has no keys, its button opens the panel on the field', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'settings')
+  await press(ui, 'advanced:toggle')
+  await ui.input({ key: 'custom-color', text: '#ffb3c7' })
+  expect(await chosenSwatch(ui, [...SWATCHES, '#FFB3C7'])).toBe('#FFB3C7')
+  await ui.input({ key: 'custom-color', text: 'pink' })
+  expect(host.toasts.some(text => /"pink" is not a colour/.test(text))).toBe(true)
+  await ui.unmount()
+
+  const shown = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  expect(await shown.find({ key: 'custom-color' })).toBeUndefined()
+  await press(shown, 'custom:open')
+  expect(opened).toEqual(['readalong'])
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  expect((await panel.find({ key: 'custom-color' }))?.props).toMatchObject({ autoFocus: true, placeholder: 'Click, then #FFB3C7' })
+  // Opened by its command, the panel starts at its top.
+  await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 100 } })
+  await clock.settle()
+  expect((await panel.find({ key: 'custom-color' }))?.props.autoFocus).toBeUndefined()
+  await panel.unmount()
+  await shown.unmount()
+})
+
+test('/readalong typed while Claude works opens then, not once the turn has ended', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const registered: unknown[] = []
+  on('command.register', (_, e) => {
+    registered.push(e)
+    return { value: { command: e.name } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(registered).toEqual([expect.objectContaining({ name: 'readalong', immediate: true })])
 })
 
 test('/readalong says what the voice is doing, and stops it on request', SLOW, async ($, on) => {
@@ -1969,16 +2076,14 @@ test('/readalong says what the voice is doing, and stops it on request', SLOW, a
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   await clock.settle()
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
-  expect(await panel.find({ type: 'Text', text: /^Running on 127\.0\.0\.1:8881/ })).toBeDefined()
-  expect(await panel.find({ type: 'Text', text: /stops a minute after the last session closes/ })).toBeDefined()
-  expect(await panel.find({ type: 'Text', text: /with auto-read on, when Claude begins an answer/ })).toBeDefined()
+  expect(await panel.find({ type: 'Text', text: /^Voice running for .*, used by / })).toBeDefined()
 
   await press(panel, 'panel:quit')
   expect(host.ran.some(argv => argv.includes('stop'))).toBe(true)
   await panel.unmount()
 })
 
-test('in a terminal, nothing is drawn above the prompt; the player says which letters work it', SLOW, async ($, on) => {
+test('in a terminal, nothing is drawn above the prompt; the player names its shortcut', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
@@ -1994,19 +2099,32 @@ test('in a terminal, nothing is drawn above the prompt; the player says which le
   // The reply itself is where the reading is shown, as in the editor: nothing under it repeats it.
   expect(await band.find({ type: 'Text', text: 'engine' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: S1 })).toBeUndefined()
-  expect(await shown.find({ type: 'Text', text: 'type b p n s + Enter' })).toBeDefined()
+  expect(await shown.find({ type: 'Text', text: 'ctrl+space to pause' })).toBeDefined()
+  await press(shown, 'read')
+  expect(await shown.find({ type: 'Text', text: 'ctrl+space to play' })).toBeDefined()
   await press(shown, 'stop')
   await band.unmount()
   await shown.unmount()
 })
 
-test('the editor, where the player is clicked, shows no letters', SLOW, async ($, on) => {
+test('the editor, which hands a plugin no keys, shows no shortcut', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
-  expect(await ui.find({ type: 'Text', text: /b p n s/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /ctrl/ })).toBeUndefined()
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('in the terminal of VS Code, which keeps ctrl+space, the player names the other shortcut', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock, { env: { HOME, TERM_PROGRAM: 'vscode' } })
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  expect(await ui.find({ type: 'Text', text: 'ctrl+x l to pause' })).toBeDefined()
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -2034,9 +2152,9 @@ test('/readalong says whether clicks reach it: not in the classic layout, which 
   expect(await fullscreen.find({ type: 'Text', text: SWITCH })).toBeUndefined()
   await fullscreen.unmount()
 
-  // The editor always takes clicks.
+  // The editor always takes clicks, and its buttons look like buttons: nothing says so.
   const editor = await $.ui.mount({ ...PANEL, surface: 'vscode' })
-  expect(await editor.find({ type: 'Text', text: CLICKS })).toBeDefined()
+  expect(await editor.find({ type: 'Text', text: CLICKS })).toBeUndefined()
   expect(await editor.find({ type: 'Text', text: SWITCH })).toBeUndefined()
   await editor.unmount()
 })
@@ -2053,7 +2171,7 @@ test('/readalong asks for room for the classic layout\'s extra lines', SLOW, asy
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   await clock.settle()
-  expect(asked).toEqual([30, 33])
+  expect(asked).toEqual([24, 27])
 })
 
 test('when a reading ends by itself, the panel lets it go', SLOW, async ($, on) => {
@@ -2099,35 +2217,59 @@ test('a message the person sends closes the panel, but /readalong itself leaves 
   await ui.unmount()
 })
 
-test('a lone player letter at the prompt works the player and is not sent to Claude', SLOW, async ($, on) => {
+test('a lone letter goes to Claude in a terminal too, whatever was picked when it worked the player; the shortcut is told once', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  // As kept up to 0.3.0 by someone who had turned the letters off, then on again.
+  mock.store(on, { letters: { value: true, configured: true } })
+  const host = fakeMachine(on, clock)
+  const sent = takesMessages(on)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const shown = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'terminal' })
+  const send = async (text: string) => {
+    expect((await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
+    await clock.settle()
+  }
+  // Never one of the player's where nothing was read: nothing to tell.
+  await send('p')
+  expect(host.toasts).toEqual([])
+
+  await $.turn.complete(answered(ANSWER))
+  await press(shown, 'read')
+  await send('b')
+  expect(host.toasts).toEqual(['Use ctrl+space: letters go to Claude'])
+  // It ends the reading, as any message does.
+  expect(host.listed.at(-1)).toBe('release')
+  await send('r')
+  expect(sent).toEqual(['p', 'b', 'r'])
+  expect(host.played).toEqual([heard(A1)])
+  expect(host.toasts).toHaveLength(1)
+  await shown.unmount()
+})
+
+test('where no terminal draws the session, a lone letter is a message like any other', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
-  const host = fakeMachine(on, clock)
+  const host = fakeMachine(on, clock, { surfaces: ['vscode'] })
   const sent: string[] = []
   on('prompt.submit', (_, e) => {
     sent.push(e.text)
     return { text: e.text }
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  const shown = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'terminal' })
-  // Nothing read yet, and no answer finished: a lone p is a message like any other.
-  expect((await $.prompt.submit({ text: 'p', origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
-  expect(sent).toEqual(['p'])
-
+  const shown = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
-  const read = await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
-  expect(read.drop).toMatch(/not sent to Claude/)
+  expect((await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
   await clock.settle()
-  expect(host.played).toEqual([heard(A1)])
+  expect(host.played).toEqual([])
 
-  const paused = await $.prompt.submit({ text: ' P ', origin: { kind: 'composer' }, wait: false })
-  expect(paused.drop).toMatch(/paused/)
+  // It ends the reading, as any message of the person's does, rather than going on a sentence.
+  await press(shown, 'read')
+  expect(host.played).toEqual([heard(A1)])
+  expect((await $.prompt.submit({ text: 'n', origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
   await clock.settle()
+  expect(sent).toEqual(['r', 'n'])
+  expect(host.played).toEqual([heard(A1)])
   expect(host.listed.at(-1)).toBe('release')
-  expect(await shown.find({ type: 'Text', text: 'type p + Enter to read on' })).toBeDefined()
-  // A longer message is the person's, and goes to Claude, ending the reading as before.
-  await $.prompt.submit({ text: 'please continue', origin: { kind: 'composer' }, wait: false })
-  expect(sent).toEqual(['p', 'please continue'])
   await shown.unmount()
 })
 
@@ -2240,7 +2382,7 @@ test('a reply short enough to read without scrolling is drawn whole, with no swi
   await ui.unmount()
 })
 
-test('in a terminal, the window has the same rule, a word to switch it, and w at the prompt', SLOW, async ($, on) => {
+test('in a terminal, the window has the same rule, a word to switch it, and a setting for the keyboard', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
@@ -2248,12 +2390,14 @@ test('in a terminal, the window has the same rule, a word to switch it, and w at
   const ui = await $.ui.mount({ ...reply('msg-1', TALL), surface: 'terminal', viewport: WIDE })
   await press(ui, 'read')
   expect(await windowBox(ui)).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'type b p n s w + Enter' })).toBeDefined()
   expect((await ui.find({ key: 'view' }))?.props.label).toBe('whole')
 
-  const switched = await $.prompt.submit({ text: 'w', origin: { kind: 'composer' }, wait: false })
-  expect(switched.drop).toMatch(/window and the whole reply/)
-  await clock.settle()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'advanced:toggle')
+  expect(await chosen(panel, 'view', ['Window', 'Whole'])).toBe('Window')
+  await press(panel, 'view:Whole')
+  await press(panel, 'advanced:toggle')
+  await panel.unmount()
   expect(await windowBox(ui)).toBeUndefined()
   expect((await ui.find({ key: 'view' }))?.props.label).toBe('window')
   await press(ui, 'stop')
@@ -2529,48 +2673,6 @@ function takesMessages(on: On): string[] {
   return sent
 }
 
-test('a reading paused leaves the letters to Claude, but for p, which reads on', SLOW, async ($, on) => {
-  const clock = mock.clock(on)
-  mock.store(on)
-  const host = fakeMachine(on, clock)
-  const sent = takesMessages(on)
-  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
-  await press(ui, 'read')
-  await clock.advance(1000)
-  await press(ui, 'read')
-  await clock.settle()
-  expect(host.listed.at(-1)).toBe('release')
-
-  // Resumed by p, which says so, from the sentence it was in.
-  const resumed = await $.prompt.submit({ text: 'p', origin: { kind: 'composer' }, wait: false })
-  expect(resumed.drop).toMatch(/reading on/)
-  await clock.settle()
-  expect(host.played).toEqual([heard(S1), heard(S2), heard(S2)])
-  expect(sent).toEqual([])
-
-  // Paused to answer a question of Claude's: the answer is Claude's.
-  await press(ui, 'read')
-  expect((await $.prompt.submit({ text: 'n', origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
-  expect(sent).toEqual(['n'])
-  await ui.unmount()
-})
-
-test('with the letters off, every letter goes to Claude, and the player names none', SLOW, async ($, on) => {
-  const clock = mock.clock(on)
-  mock.store(on, { letters: { value: false, configured: true } })
-  fakeMachine(on, clock)
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  const sent = takesMessages(on)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
-  await press(ui, 'read')
-  expect(await ui.find({ type: 'Text', text: /\+ Enter/ })).toBeUndefined()
-  await $.prompt.submit({ text: 'n', origin: { kind: 'composer' }, wait: false })
-  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
-  expect(sent).toEqual(['n', 'r'])
-  await ui.unmount()
-})
-
 test('a reading that ended part-way is read on from there, or from the start', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
@@ -2598,36 +2700,21 @@ test('a reading that ended part-way is read on from there, or from the start', S
   await ui.unmount()
 })
 
-test('r reads the last answer on from where it stopped, and from its start while it is read', SLOW, async ($, on) => {
+test('the panel reads the last answer on from where it stopped, and says from where', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
-  takesMessages(on)
   const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
-  const r = async () => {
-    await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
-    await clock.settle()
-  }
-  await r()
-  await clock.advance(1000)
-  await $.prompt.submit({ text: 's', origin: { kind: 'composer' }, wait: false })
-  await clock.settle()
-  // The panel says where it goes on from.
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:read')
+  await clock.advance(1000)
+  await press(panel, 'panel:stop')
   expect((await panel.find({ key: 'panel:read' }))?.props.label).toBe('Read on from sentence 2')
   expect(await panel.find({ key: 'panel:restart' })).toBeDefined()
-  await panel.unmount()
-
-  await r()
+  await press(panel, 'panel:read')
   expect(host.played).toEqual([heard(S1), heard(S2), heard(S2)])
-  await r()
-  expect(host.played.at(-1)).toBe(heard(S1))
-  // Paused, it goes on from the sentence it is in.
-  await press(ui, 'next')
-  await press(ui, 'read')
-  await r()
-  expect(host.played.at(-1)).toBe(heard(S2))
-  await press(ui, 'stop')
+  await press(panel, 'panel:stop')
+  await panel.unmount()
   await ui.unmount()
 })
 
@@ -2712,11 +2799,11 @@ test('an answer asked for before the voice was installed is read once the panel 
   const host = fakeMachine(on, clock, { isInstalled: false })
   takesMessages(on)
   const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
-  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:read')
   await clock.settle()
   // Under the reply, where neither a key nor a click may reach, the offer says where they do.
   expect(await ui.find({ type: 'Text', text: 'or, by keyboard: /readalong, then i' })).toBeDefined()
-  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
   await press(panel, 'panel:install')
   await clock.settle()
   expect(host.played).toEqual([heard(S1)])
@@ -2760,25 +2847,6 @@ test('after /clear, /resume and /branch the session goes on telling the voice it
     await clock.advance(61_000)
     expect(host.opened.slice(2)).toEqual([true, true])
   }
-})
-
-test('r resumes a paused reading begun from an answer drawn after its turn ended', SLOW, async ($, on) => {
-  const clock = mock.clock(on)
-  mock.store(on)
-  const host = fakeMachine(on, clock)
-  takesMessages(on)
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  await $.turn.complete(answered(TEXT))
-  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
-  await press(ui, 'read')
-  await clock.advance(1000)
-  await press(ui, 'read')
-  await clock.settle()
-  expect(host.played).toEqual([heard(S1), heard(S2)])
-  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
-  await clock.settle()
-  expect(host.played.at(-1)).toBe(heard(S2))
-  await ui.unmount()
 })
 
 test('the panel installs the voice and reads an answer drawn after its turn ended', SLOW, async ($, on) => {
