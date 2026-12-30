@@ -51,13 +51,19 @@ if ! UV=$(find_uv); then
   mkdir -p "$HOME_DIR/bin"
   # Unmanaged: the two programs in that folder and nothing else, no line in a shell profile, no receipt.
   if command -v curl >/dev/null 2>&1; then
-    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME_DIR/bin" sh >&2 || true
+    said=$({ curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME_DIR/bin" sh; } 2>&1) || true
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO- https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME_DIR/bin" sh >&2 || true
+    said=$({ wget -nv -O- https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL="$HOME_DIR/bin" sh; } 2>&1) || true
   else
     fail "curl or wget is needed to fetch uv; install one of them, or uv itself (https://docs.astral.sh/uv/), then run this again"
   fi
-  UV=$(find_uv) || fail "uv could not be fetched; install it yourself (https://docs.astral.sh/uv/), then run this again"
+  printf '%s\n' "$said" >&2
+  # The first line curl or uv's installer said that names an error, else the last: advice often
+  # follows the reason. Without what would break a JSON string.
+  why=$(printf '%s\n' "$said" | grep -iE '^(curl|wget):|error|failed' | head -n 1)
+  [ -n "$why" ] || why=$(printf '%s\n' "$said" | grep -v '^[[:space:]]*$' | tail -n 1)
+  why=$(printf '%s' "$why" | tr -d '\000-\037"\\' | cut -c 1-300)
+  UV=$(find_uv) || fail "uv could not be fetched from astral.sh (${why:-no reason given}); install it yourself (https://docs.astral.sh/uv/), then run this again"
 fi
 
 # Whichever uv runs, the Python it downloads and its cache go in readalong's folder, so removing

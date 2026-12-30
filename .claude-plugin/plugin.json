@@ -1,7 +1,7 @@
 {
   "name": "readalong",
   "version": "0.2.3",
-  "description": "Reads Claude Code replies aloud with a local voice (Kokoro-82M), sentence by sentence, each in its own language: English, French, Spanish, Italian, Portuguese, Hindi, German and Dutch. The sentence being read, or each word as it is said, is highlighted, with previous, next, pause, speed and auto-read under the reply, and /readalong for the keyboard.",
+  "description": "Reads Claude Code replies aloud with a local voice (Kokoro-82M), sentence by sentence, each in its own language: English, French, Spanish, Italian, Portuguese, Hindi, German and Dutch. The sentence being read, or each word as it is said, is highlighted, with previous, next, pause, speed and auto-read above the reply, and /readalong for the keyboard.",
   "author": {
     "name": "Imade Bouftini"
   },
@@ -20,13 +20,13 @@
     "server": {
       "type": "string",
       "title": "Speech server",
-      "description": "Where the speech is made. Left as http://127.0.0.1:8881, by the readalong voice, which runs on this computer. Any other address is a speech server of your own with an OpenAI-compatible /v1/audio/speech endpoint that returns WAV; the readalong service plays what it makes.",
+      "description": "The address of the program that makes the speech. The default, http://127.0.0.1:8881, is the readalong voice on this computer. To use a speech server of your own, enter its address; it needs an OpenAI-compatible /v1/audio/speech endpoint that returns WAV. readalong still plays the sound itself.",
       "default": "http://127.0.0.1:8881"
     },
     "voice": {
       "type": "string",
       "title": "Voice",
-      "description": "Who reads English: heart (Heart, American, the default), emma (Emma, British) or michael (Michael, American, male). A sentence in French, Spanish, Italian, Portuguese or Hindi is read by Kokoro's voice for that language, a woman's or a man's as this one is; one in German or Dutch by this voice, with that language's sounds. Pick other to name any voice your speech server has, in Other voice below. The gear menu and /readalong offer the three by name too; a voice picked there is remembered until this changes.",
+      "description": "Who reads English: heart (American woman, the default), emma (British woman) or michael (American man). French, Spanish, Italian, Portuguese and Hindi have voices of their own: a man's if you pick michael, except in French, which has only a woman's. German and Dutch are read by the voice you pick. Pick other to use another voice of your speech server, and write its name in Other voice. A voice picked in the gear menu or /readalong is kept until you change this setting.",
       "options": [
         "heart",
         "emma",
@@ -92,7 +92,7 @@
     "unread": {
       "type": "string",
       "title": "Text not read yet",
-      "description": "While a reply is read, the text after the sentence being read is dim, so what has been read stands out, as a reply being written does. plain leaves the whole reply as it is.",
+      "description": "While a reply is read, the text after the sentence being read is dim, so you can see how far the reading has got. plain leaves the whole reply as it is.",
       "options": [
         "dim",
         "plain"
@@ -125,16 +125,34 @@
       "description": "Automatically read Claude's responses aloud when they finish.",
       "default": false
     },
-    "chime": {
-      "type": "boolean",
+    "chimeSound": {
+      "type": "string",
       "title": "Chime before auto-read",
-      "description": "Play a soft two-note chime before an answer is read automatically. An answer that finishes while another Claude Code session's answer is being read is not read; with this on, its chime alone tells you it is ready. Reading started with the play button never chimes.",
-      "default": true
+      "description": "The sound played before an answer is read automatically: rise, two quick notes going up; ripple, a short run of notes; chord, one low chord; or off. An answer that finishes while another one is being read is not read; you hear only its chime. A reading you start yourself never chimes. In the gear menu and /readalong, each chime is heard as you pick it.",
+      "options": [
+        "rise",
+        "ripple",
+        "chord",
+        "off"
+      ],
+      "default": "rise"
     },
     "micPause": {
       "type": "boolean",
       "title": "Pause for the microphone",
-      "description": "Pause the reading when a program starts using your microphone, for dictation or a call, and read no answer automatically meanwhile. Off reads on whatever records, for a computer where something uses the microphone all the time.",
+      "description": "Pause the reading when a program starts using your microphone, for dictation or a call, and read no answer automatically meanwhile. Off keeps reading whatever uses the microphone. Choose it if a program on your computer uses the microphone all the time.",
+      "default": true
+    },
+    "cues": {
+      "type": "boolean",
+      "title": "Say what is skipped",
+      "description": "Code, tables, formulas and web addresses are shown but not read aloud. On says that one was passed over, in a word or two (code, 3 lines; table, 4 rows; link), and says a list item's number, or whether its box is ticked. Off passes over them in silence.",
+      "default": true
+    },
+    "letters": {
+      "type": "boolean",
+      "title": "Letters at the prompt",
+      "description": "On, a letter sent alone works the player and is not sent to Claude: r reads the last answer, and while a reply is read, p, b, n, s and w pause it, go back, go on, stop, and switch its view. Off sends every letter to Claude, for when you answer it with one; /readalong has the same letters, except w.",
       "default": true
     }
   }

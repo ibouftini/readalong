@@ -4,12 +4,12 @@ import type { EngineInterface, Register, RenderElement, TextProps } from 'claude
 import type { Setup } from '../types'
 import { iconSvg } from './icons'
 import type { IconName } from './icons'
-import { dismissInstall, runInstall } from './install'
+import { dismissInstall, offerFor, offerInstall, redrawInstall, runInstall } from './install'
 import { isSpoken, languageOf } from './language'
 import type { Language } from './language'
-import { isReading, reset, restoreSpeed, sentenceNow, setSpeed, start, step, stop, toggle } from './reader'
+import { isReading, placeOf, reset, restoreSpeed, sentenceNow, setSpeed, start, step, stop, toggle } from './reader'
 import { ensureUp, hasOwnServer, sayOpen, stopVoice, voiceStatus, warmUp } from './service'
-import { CONTROL_WIDTH, advancedSection, autoReadNow, clickArea, LIFT, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
+import { CONTROL_WIDTH, advancedSection, areLettersOn, autoReadNow, clickArea, LIFT, litBy, pickView, picksFor, restorePicks, settingsNow, settingsRows } from './settings'
 import { settingsFrom, speedLabel, speedsWith } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
@@ -32,7 +32,7 @@ const PANEL = 'readalong'
 /** The terminal's loading spinner; the editor turns Lucide's loader icon instead. */
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 
-/** What an icon button's own label holds: room for its icon, which is drawn beneath it. */
+/** What an icon button draws of its own: room for its icon, which is drawn beneath it. */
 const ROOM = ' '
 
 /** The icon's size in pixels, and how far in from the button's left edge it starts, in `ch`. */
@@ -46,6 +46,8 @@ const EDITOR_INSET = (CONTROL_WIDTH + (2 - ICON) / 7.3) / 2
 /** Each control: its Lucide icon, the name a screen reader says, and its label where there are no icons. */
 const CONTROLS = {
   read: { icon: 'volume-2', name: 'Read aloud', word: 'read aloud' },
+  readOn: { icon: 'play', name: 'Read on from where it stopped', word: 'read on' },
+  restart: { icon: 'rotate-ccw', name: 'Read from the start', word: 'restart' },
   previous: { icon: 'skip-back', name: 'Previous sentence', word: 'previous' },
   pause: { icon: 'pause', name: 'Pause', word: 'pause' },
   resume: { icon: 'play', name: 'Resume', word: 'play' },
@@ -96,6 +98,9 @@ function answerId(mark: string): string {
  */
 let awaitedBlock: { mark: string; id: string } | null = null
 
+/** How many times the conversation has begun again (/clear, /resume, /branch): a reply asked for before that is gone. */
+let conversation = 0
+
 /** A block that took over an answer read before it was drawn: the block's id, then the answer's. */
 const aliasOf = new Map<string, string>()
 const ALIASES_KEPT = 50
@@ -132,6 +137,21 @@ async function whyUnread($: EngineInterface, s: Settings): Promise<string> {
     : 'readalong has no voice for it yet'
 }
 
+/**
+ * What a session's state holds as it begins, or begins again: the settings as last picked, each
+ * unless its configured value changed since, and nothing of a reading, a menu or a notice.
+ */
+async function renew($: EngineInterface, s: Settings) {
+  await reset($)
+  await restoreSpeed($, s)
+  await restorePicks($, s)
+  await update($, menuFor, () => null)
+  await update($, advancedState, () => false)
+  await update($, noticeState, () => null)
+  // An install that was running ends with the module that ran it, and goes on otherwise.
+  await redrawInstall($)
+}
+
 export const register: Register = (on, options) => {
   const s = settingsFrom(options)
 
@@ -151,16 +171,22 @@ export const register: Register = (on, options) => {
     void $.command
       .register({ name: PANEL, description: 'Read the last reply aloud, and change the voice and the highlight, by keyboard' })
       .catch(() => undefined)
-    await reset($)
-    await restoreSpeed($, s)
-    // The settings as last picked in the menu, each unless its configured value changed since.
-    await restorePicks($, s)
-    await update($, menuFor, () => null)
-    await update($, advancedState, () => false)
-    await update($, noticeState, () => null)
-    // An install that was running ended with the module that ran it.
-    await update($, setupState, () => null)
+    await renew($, s)
     return started
+  })
+
+  // /clear, /resume and /branch end the session and empty its state, and start none: without this,
+  // the speed, the voice and every other pick would go back to the configured ones, and the voice
+  // would take this session for closed.
+  on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
+    // The last answer goes with the conversation it was in.
+    if (e.source === 'clear') lastDrawn = null
+    conversation += 1
+    beat?.cancel()
+    beat = $.clock.every(30_000, () => void sayOpen($, session, true))
+    void sayOpen($, session, true)
+    await renew($, s)
+    return next(e)
   })
 
   // With auto-read on, the voice is made ready while the model works, so the answer is heard as
@@ -188,7 +214,7 @@ export const register: Register = (on, options) => {
     awaitedBlock = drawnId === undefined ? { mark, id } : null
     // Kept for /readalong, which reads the last answer from the keyboard.
     await update($, lastReply, () => ({ id, text: e.answer }))
-    const { isOn, isChiming, voice, speed } = await autoReadNow($, s)
+    const { isOn, chime, voice, speed, cues } = await autoReadNow($, s)
     if (!isOn) return ended
     // An answer in a language readalong has no voice for is not read with another's.
     const language = await unreadLanguage($, s, e.answer)
@@ -196,12 +222,13 @@ export const register: Register = (on, options) => {
       $.ui.toast(`Not read aloud: this answer looks ${language.name}, and ${await whyUnread($, s)}`)
       return ended
     }
-    const speech = parse(e.answer, await voiceOf($, s)).sentences
+    const speech = parse(e.answer, await voiceOf($, s), cues).sentences
     if (speech.length > 0) {
-      // A soft "ding ding" first, unless turned off (assets/chime.py makes it). While another
-      // session's answer is being read, this one gives way: only its chime is heard. Not awaited:
+      // The chime picked first, unless it is off (assets/chimes holds them). While another answer
+      // is being read, here or in another session, this one gives way: only its chime is heard.
+      // Not awaited:
       // starting the voice can take seconds, which the turn's end should not wait for.
-      void start($, s, id, mark, speech, speed, voice, { chime: isChiming, yields: true }).catch(() => undefined)
+      void start($, s, id, mark, speech, speed, voice, { chime, yields: true }).catch(() => undefined)
     }
     return ended
   })
@@ -224,7 +251,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: PANEL }, async ($, e) => {
     await update($, serviceState, () => null)
     // The classic layout's panel holds three more rows: the lines that say clicks do not work there.
-    const rows = e.presentation.isFullscreen ? 28 : 31
+    const rows = e.presentation.isFullscreen ? 30 : 33
     const opened = await $.ui.open({ id: PANEL, title: 'readalong', focus: true, closeOnEscape: true, rows }).catch(() => undefined)
     void refreshService($).catch(() => undefined)
     return opened?.isPlaced === false ? { text: `readalong: the panel could not open (${opened.reason})` } : {}
@@ -244,17 +271,22 @@ export const register: Register = (on, options) => {
   // A message that is one of the player's letters alone works the player instead, and is not sent
   // to Claude, which would cost a turn for nothing: r reads the last answer; p, b, n and s pause,
   // go back, go on and stop while a reply is read, and w switches a long reply between the window
-  // and the whole reply. The prompt says so, so nothing is hidden.
+  // and the whole reply. The prompt says so, so nothing is hidden. Claude may be answered with a
+  // letter too, so while the reading is paused, as to answer, only p is taken, which resumes it;
+  // and a setting turns the letters off.
   on('prompt.submit', async ($, e, next) => {
     const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
-    const typed = e.text.trim().toLowerCase()
-    if (isPerson && typed === 'r' && (await lastAnswer($)) !== null) {
+    const sent = e.text.trim().toLowerCase()
+    const typed = isPerson && sent.length === 1 && (await areLettersOn($, s)) ? sent : ''
+    if (typed === 'r' && (await lastAnswer($)) !== null) {
       void readLastAnswer($, s).catch(() => undefined)
       clearPrompt($)
       return { drop: 'readalong: reading the last answer (r is its key, not sent to Claude)' }
     }
-    const isReadingNow = (await read($, player)) !== null && sentenceNow() !== undefined
-    const did = isPerson && isReadingNow ? KEYS[typed] : undefined
+    const playing = await read($, player)
+    const isPausedNow = playing?.phase === 'paused'
+    const isTaken = playing !== null && sentenceNow() !== undefined && (!isPausedNow || typed === 'p')
+    const did = !isTaken ? undefined : isPausedNow ? 'reading on' : KEYS[typed]
     if (did !== undefined) {
       if (typed === 'p') void toggle($).catch(() => undefined)
       else if (typed === 'b') void step($, -1).catch(() => undefined)
@@ -278,7 +310,7 @@ export const register: Register = (on, options) => {
     // readalong's key), is not a reply: it gets no button, and is never "the last answer".
     if (e.props.isSummary || drawn === null || drawn === undefined || isEngineLine(e.props.text)) return drawn
     const now = await settingsNow($, s)
-    const reading = parse(e.props.text, await voiceOf($, s))
+    const reading = parse(e.props.text, await voiceOf($, s), now.cues)
     // Nothing to read: only code or tables, which get no button; or a reply in a language no
     // voice reads, whose button says so.
     const unread = reading.sentences.length === 0 ? await unreadLanguage($, s, e.props.text) : null
@@ -298,6 +330,8 @@ export const register: Register = (on, options) => {
     // The ids a reading, an install offer or a notice of this block may go by.
     const ids = [e.requestId, ...(aliasOf.has(e.requestId) ? [aliasOf.get(e.requestId) ?? ''] : [])]
     const owns = (id: string | undefined) => id !== undefined && ids.includes(id)
+    // The one it is read under: the answer's own where it has one, as `lastReply` names it.
+    const own = ids[ids.length - 1] ?? e.requestId
     const playing = await read($, player)
     const ui = $.ui.resolve(e)
     const { Box, Button, Text, Markdown } = ui
@@ -306,14 +340,14 @@ export const register: Register = (on, options) => {
     const speedNow = async () => (await settingsNow($, s)).speed
     // A reply in a language readalong has no voice for says so first, rather than be read as if
     // it were English, which is hard to follow and sounds absurd; asked, what can be read of it is.
-    const begin = async (isAsked = false) => {
+    const begin = async (isAsked = false, isFromStart = false) => {
       const language = isAsked ? null : await unreadLanguage($, s, e.props.text)
       if (language !== null) {
-        return void update($, noticeState, () => ({ id: e.requestId, language: language.name, hasRest: reading.sentences.length > 0 }))
+        return void update($, noticeState, () => ({ id: own, language: language.name, hasRest: reading.sentences.length > 0 }))
       }
-      await update($, noticeState, n => (n?.id === e.requestId ? null : n))
+      await update($, noticeState, n => (owns(n?.id) ? null : n))
       const { speed, voice } = await settingsNow($, s)
-      await start($, s, e.requestId, mark, reading.sentences, speed, voice)
+      await start($, s, own, mark, reading.sentences, speed, voice, { from: isFromStart ? 0 : placeOf(mark, reading.sentences.length) })
     }
 
     /**
@@ -344,7 +378,9 @@ export const register: Register = (on, options) => {
                 {clickArea(ui, key, name, onPress)}
               </Box>
             ) : (
-              <Button key={key} dimColor label={ROOM} onPress={onPress} />
+              <Button key={key} dimColor label={label ?? name} onPress={onPress}>
+                {ROOM}
+              </Button>
             )}
             {/* A space, not "": where the editor cannot draw, an empty alt shows its own notice. */}
             <Svg source={LIFT} alt=" " width={1} height={1} />
@@ -392,14 +428,24 @@ export const register: Register = (on, options) => {
       ) : null
 
     const setup = await read($, setupState)
-    const setupPanel = setup !== null && owns(setup.id) ? drawSetup(ui, setup, () => void runInstall($, () => begin()), () => void dismissInstall($)) : null
+    const install = async () => {
+      const asked = conversation
+      await runInstall($, true, async () => {
+        await refreshService($)
+        if (asked === conversation) await begin()
+      })
+    }
+    const setupPanel =
+      setup !== null && owns(setup.id) ? drawSetup(ui, setup, () => void install(), () => void dismissInstall($), e.surface === 'terminal') : null
 
     // A drawing only draws: reading starts from a press, or from turn.complete for auto-read.
     if (playing === null || !owns(playing.id) || playing.mark !== mark) {
       return (
         <Box flexDirection="column">
           <Box flexDirection="row" alignItems="center" columnGap={1} {...airBelow}>
-            {control('read', 'read', () => void begin())}
+            {placeOf(mark, reading.sentences.length) > 0
+              ? [control('read', 'readOn', () => void begin()), control('restart', 'restart', () => void begin(false, true))]
+              : control('read', 'read', () => void begin())}
             {control('settings', 'settings', toggleMenu)}
           </Box>
           {noticePanel}
@@ -450,11 +496,11 @@ export const register: Register = (on, options) => {
         </Box>
         {/* The terminal passes clicks only in its fullscreen layout: the letters work the player
             from the prompt, typed alone then Enter, in the order of the words they stand for. */}
-        {isTerminal ? <Text dimColor>{`type b p n s${isLong ? ' w' : ''} + Enter`}</Text> : null}
+        {isTerminal && now.letters ? <Text dimColor>{playing.phase === 'paused' ? 'type p + Enter to read on' : `type b p n s${isLong ? ' w' : ''} + Enter`}</Text> : null}
         <Text dimColor tabular>
           {`${index + 1} / ${playing.count}`}
         </Text>
-        {playing.phase === 'starting' ? <Text dimColor>Starting the speech server…</Text> : null}
+        {playing.phase === 'starting' ? <Text dimColor>Starting the voice…</Text> : null}
       </Box>
     )
 
@@ -602,45 +648,59 @@ export const register: Register = (on, options) => {
 
 /**
  * The install of the voice under the reply that offered it: what it is and a button to start it,
- * its progress while it runs, or why it stopped and a button to try again.
+ * its progress while it runs, or why it stopped and a button to try again. In a terminal it says
+ * where the keyboard does the same, as a click does not reach a reply in the classic layout.
  */
 function drawSetup(
   ui: ReturnType<EngineInterface['ui']['resolve']>,
   setup: NonNullable<Setup>,
   install: () => void,
   dismiss: () => void,
+  isTerminal: boolean,
 ): RenderElement {
   const { Box, Button, Text } = ui
-  const frame = (children: RenderElement[]) => (
+  return (
     <Box flexDirection="column" rowGap={1} borderStyle="round" borderDimColor paddingX={1} marginTop={1}>
-      {children}
+      {setupRows(ui, setup)}
+      {setup.phase === 'installing' ? (
+        <Text key="progress-note" dimColor>
+          {setup.isReadAfter ? 'Keep working meanwhile: this reply is read once the voice is ready.' : 'Keep working meanwhile.'}
+        </Text>
+      ) : (
+        <Box key="buttons" flexDirection="row" flexWrap="wrap" columnGap={1}>
+          <Button key="install" label={installWord(setup)} onPress={install} />
+          <Button key="dismiss" label={setup.phase === 'failed' ? 'Close' : 'Not now'} dimColor onPress={dismiss} />
+          {isTerminal ? <Text dimColor>or, by keyboard: /readalong, then i</Text> : null}
+        </Box>
+      )}
     </Box>
   )
+}
+
+/** What the button that installs the voice says. */
+function installWord(setup: NonNullable<Setup>): string {
+  if (setup.phase === 'failed') return setup.isSilent ? 'Install anyway' : 'Try again'
+  return 'Install the voice'
+}
+
+/** The install in words, for the reply that offered it and for the /readalong panel: what it is, how far along, or why it stopped. */
+function setupRows(ui: ReturnType<EngineInterface['ui']['resolve']>, setup: NonNullable<Setup>): RenderElement[] {
+  const { Text } = ui
   if (setup.phase === 'installing') {
     const clock = `${Math.floor(setup.seconds / 60)}:${String(setup.seconds % 60).padStart(2, '0')}`
     const counted =
       setup.mb !== null ? `: ${setup.mb.done} of ${setup.mb.total} MB, ${setup.percent ?? 0}%` : setup.percent === null ? '' : `: ${setup.percent}%`
-    return frame([
+    return [
       <Text key="progress-step" weight="bold">
         {`Installing the voice, step ${setup.step} of ${setup.steps} (${clock})`}
       </Text>,
       <Text key="progress">{`${setup.text}${counted}…`}</Text>,
-      <Text key="progress-note" dimColor>
-        Keep working meanwhile: this reply is read once the voice is ready.
-      </Text>,
-    ])
+    ]
   }
-  const isFailed = setup.phase === 'failed'
   const about = setup.withModel
     ? 'Reading aloud needs the readalong voice, which runs on this computer: nothing is sent anywhere. Installing it downloads about 400 MB, once, and takes a minute or two.'
     : 'Playing the speech of your own server needs the readalong service, which runs on this computer. Installing it downloads about 80 MB, once.'
-  return frame([
-    <Text key="about">{isFailed ? `The install stopped: ${setup.text}` : about}</Text>,
-    <Box key="buttons" flexDirection="row" flexWrap="wrap" columnGap={1}>
-      <Button key="install" label={isFailed ? 'Try again' : 'Install the voice'} onPress={install} />
-      <Button key="dismiss" label={isFailed ? 'Close' : 'Not now'} dimColor onPress={dismiss} />
-    </Box>,
-  ])
+  return [<Text key="about">{setup.phase === 'failed' ? `The install stopped: ${setup.text}` : about}</Text>]
 }
 
 /** How a run of the active paragraph is drawn: bold, italic, struck, code, a link. */
@@ -660,9 +720,9 @@ function clearPrompt($: EngineInterface) {
   $.clock.after(150, () => void $.prompt.fill({ text: '' }).catch(() => undefined))
 }
 
-/** The player's letters, typed alone at the prompt while a reply is read, and what each says it did. */
+/** The player's letters, typed alone at the prompt while a reply is read, and what each says it did; p resumes a reading paused. */
 const KEYS: Record<string, string> = {
-  p: 'paused, or resumed',
+  p: 'paused, and p again reads on',
   b: 'back a sentence',
   n: 'on to the next sentence',
   s: 'stopped',
@@ -670,14 +730,18 @@ const KEYS: Record<string, string> = {
 }
 
 /**
- * Reads the answer that finished last, from the panel or a lone r at the prompt. One not in
- * English asks first (the panel says so), unless `isAsked`.
+ * Reads the answer that finished last, from the panel or a lone r at the prompt: on from where its
+ * last reading ended, or from its start while it is being read, or with `isFromStart`. One in a
+ * language no voice reads asks first (the panel says so), unless `isAsked`.
  */
-async function readLastAnswer($: EngineInterface, s: Settings, isAsked = false) {
+async function readLastAnswer($: EngineInterface, s: Settings, isAsked = false, isFromStart = false) {
   const last = await lastAnswer($)
   if (last === null) return
   const now = await settingsNow($, s)
-  const speech = parse(last.text, await voiceOf($, s)).sentences
+  const speech = parse(last.text, await voiceOf($, s), now.cues).sentences
+  const mark = markOf(last.text)
+  if (!isFromStart && isReading([last.id], mark) && (await read($, player))?.phase === 'paused') return toggle($)
+  const from = isFromStart || isReading([last.id], mark) ? 0 : placeOf(mark, speech.length)
   const language = isAsked ? null : await unreadLanguage($, s, last.text)
   if (language !== null) {
     await update($, noticeState, () => ({ id: last.id, language: language.name, hasRest: speech.length > 0 }))
@@ -685,7 +749,7 @@ async function readLastAnswer($: EngineInterface, s: Settings, isAsked = false) 
   }
   await update($, noticeState, () => null)
   if (speech.length === 0) return void $.ui.toast('The last answer has nothing to read aloud: only code or tables')
-  await start($, s, last.id, markOf(last.text), speech, now.speed, now.voice)
+  await start($, s, last.id, mark, speech, now.speed, now.voice, { from })
 }
 
 /** Asks the voice what it is doing, for the panel. */
@@ -719,7 +783,9 @@ async function drawPanel(
   const said = sentenceNow()
   const isReadingNow = playing !== null && said !== undefined
 
-  const readLast = (isAsked = false) => readLastAnswer($, s, isAsked)
+  const readLast = (isAsked = false, isFromStart = false) => readLastAnswer($, s, isAsked, isFromStart)
+  // Where the last answer's reading ended, if before its end: it is offered on from there.
+  const place = last === null || isReadingNow ? 0 : placeOf(markOf(last.text), parse(last.text, await voiceOf($, s), now.cues).sentences.length)
   const nudgeSpeed = async (by: number) => {
     const speeds = speedsWith(now.speed)
     const wanted = speeds[speeds.indexOf(now.speed) + by]
@@ -751,8 +817,9 @@ async function drawPanel(
       {last === null ? (
         <Text dimColor>No answer to read yet in this session. Auto-read reads each one as it finishes.</Text>
       ) : (
-        <Button key="panel:read" plain hotkey="r" label="Read the last answer" onPress={() => void readLast()} />
+        <Button key="panel:read" plain hotkey="r" label={place > 0 ? `Read on from sentence ${place + 1}` : 'Read the last answer'} onPress={() => void readLast()} />
       )}
+      {place > 0 ? <Button key="panel:restart" plain hotkey="f" label="From the start" onPress={() => void readLast(false, true)} /> : null}
     </Box>
   )
   const isNoticed = notice !== null && last !== null && notice.id === last.id && !isReadingNow
@@ -771,6 +838,21 @@ async function drawPanel(
     </Box>
   )
 
+  // The voice is installed from here too: in a terminal's classic layout and with a screen reader,
+  // this panel is the only place its keys and clicks reach.
+  const setup = await read($, setupState)
+  const offered = setup ?? (service?.state === 'not-installed' ? offerFor(PANEL, !(await hasOwnServer($, s))) : null)
+  const install = async () => {
+    const asked = (await read($, setupState))?.id
+    if (asked === undefined && offered !== null) await offerInstall($, PANEL, offered.withModel)
+    // Offered under the last answer, as its reading was asked for: read now, as from there.
+    const isLast = async () => asked !== undefined && asked === (await lastAnswer($))?.id
+    await runInstall($, await isLast(), async () => {
+      await refreshService($)
+      if (await isLast()) await readLast()
+    })
+  }
+
   const clockNow = Math.floor((await $.clock.now()) / 1000)
   const where = service === null ? '' : `127.0.0.1:${service.port}`
   const minutes = service === null ? 0 : Math.max(0, Math.round((clockNow - service.since) / 60))
@@ -780,9 +862,9 @@ async function drawPanel(
       : service.state === 'running'
         ? `Running on ${where} for ${minutes < 1 ? 'less than a minute' : `${minutes} min`}, used by ${service.sessions === 1 ? 'one Claude Code session' : `${service.sessions} Claude Code sessions`}.`
         : service.state === 'stopped'
-          ? 'Not running. It starts when you press play, with the next Claude Code session, or, with auto-read on, when Claude begins an answer.'
+          ? 'Not running. It starts with your next reading, with the next Claude Code session, or, with auto-read on, when Claude begins an answer.'
           : service.state === 'not-installed'
-            ? 'Not installed yet. Read an answer and it offers to install it: about 400 MB, once.'
+            ? 'Not installed yet.'
             : `Another program answers on ${where}; set READALONG_PORT to give the voice another port.`
   const voiceSection = (
     <Box key="service" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
@@ -790,10 +872,23 @@ async function drawPanel(
         <Text weight="bold">The voice on this computer</Text>
         <Text>{status}</Text>
       </Box>
-      <Text dimColor>
-        It starts with a Claude Code session, in a terminal or an editor alike, and, with auto-read on, when Claude begins an answer. It stops a minute after the last session closes, or after 30 minutes with nothing read. It is all readalong runs, and it sends nothing anywhere.
-      </Text>
-      {service === null ? null : <Text dimColor>{`Its folder, removed with the plugin: ${service.home}`}</Text>}
+      {offered === null ? (
+        <Text dimColor>
+          It starts with a Claude Code session, in a terminal or an editor alike, and, with auto-read on, when Claude begins an answer. It stops a minute after the last session closes, or after 30 minutes with nothing read. It is all readalong runs, and it sends nothing anywhere, unless you set a speech server of your own.
+        </Text>
+      ) : (
+        <Box key="panel:setup" flexDirection="column">
+          {setupRows(ui, offered)}
+          {offered.phase === 'installing' ? (
+            <Text dimColor>Keep working meanwhile, with this panel open or closed.</Text>
+          ) : (
+            <Box flexDirection="row">
+              <Button key="panel:install" plain hotkey="i" label={installWord(offered)} onPress={() => void install()} />
+            </Box>
+          )}
+        </Box>
+      )}
+      {service === null ? null : <Text dimColor>{`Its folder: ${service.home}`}</Text>}
       <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
         {service?.state === 'running' ? (
           <Button
@@ -816,6 +911,8 @@ async function drawPanel(
         <Text weight="bold" color="claude">readalong</Text>
         <Text dimColor>reads replies aloud, each sentence in its own language, with a voice that runs on this computer</Text>
       </Box>
+      {/* The voice to install comes first: Claude Code may cut a panel this tall at its bottom. */}
+      {offered === null ? null : voiceSection}
       <Box flexDirection="column">
         {reading}
         {noticeRow}
@@ -826,8 +923,8 @@ async function drawPanel(
         {rows.looks}
         {advancedSection(ui, surface, rows.advanced, await read($, advancedState), () => void update($, advancedState, isOpen => !isOpen))}
       </Box>
-      {voiceSection}
-      <Text dimColor>{`${isClickable === true ? 'Click a button, or use the keys: ' : ''}Tab or the arrows move · Enter presses · the letter before a colon presses its button · Esc closes`}</Text>
+      {offered === null ? voiceSection : null}
+      <Text dimColor>{`${isClickable === true ? 'Click a button, or use the keys: ' : ''}Tab or the arrows move · Enter presses${surface === 'terminal' ? ' · the letter before a colon presses its button' : ''} · Esc closes`}</Text>
       {isClickable === false ? (
         <Text dimColor>
           Clicks do not work in Claude Code's classic layout. Type /tui fullscreen to switch: clicks then work, and from 110 columns this panel sits beside the conversation. This session restarts with its conversation, and later sessions keep the layout.

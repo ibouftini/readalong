@@ -181,6 +181,7 @@ export function languageOf(markdown: string): Language {
     .replace(/\]\([^)]*\)/g, ']')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\S*[\\/]\S*/g, ' ')
+    .replace(LONE_GREEK, ' ')
 
   // Another script: a third of the letters in it is enough, as English rarely borrows one.
   const letters = count(prose, /\p{L}/gu)
@@ -201,6 +202,9 @@ export function languageOf(markdown: string): Language {
 
 /** Words in quotation marks, of any language's kind: "…", “…”, „…“, «…», ‘…’. */
 export const QUOTED = /"[^"]*"|“[^”]*”|„[^“”]*[“”]|«[^»]*»|‘(?:[^’]|’(?=\p{L}))*’(?!\p{L})/gu
+
+/** A Greek letter on its own, as formulas and statistics write one ("σ = 1.2"): said by its name (speech.ts), and no sign of Greek. */
+export const LONE_GREEK = /(?<!\p{Script=Greek})\p{Script=Greek}(?!\p{Script=Greek})/gu
 
 /**
  * How many signs of each language `told` has, from its `hits` and the words `kept`: a common
@@ -269,7 +273,7 @@ const CLAUSE_WORDS = 3
 /**
  * The language each clause of a sentence is read in, with `language` the sentence's own: a
  * sentence may switch language at a comma, as when it quotes a line without quotation marks
- * ("She whispered, c'est plus facile que tu ne le crois.").
+ * ("She whispered to him, c'est plus facile que tu ne le crois.").
  *
  * Only when two clauses at least are long enough to tell is each told on its own, as a sentence
  * is, but with three signs at least; otherwise the whole sentence keeps `language`. A clause too

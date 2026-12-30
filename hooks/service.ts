@@ -208,7 +208,7 @@ async function bringUp($: $, s: Settings, p: Place, now: Health | null, onStarti
     return { code: 'down', error: `another program answers at ${p.url}; set READALONG_PORT to move the readalong voice to another port` }
   }
   if (!own && s.startCommand === 'none') {
-    return { code: 'down', error: `nothing answers at ${p.url}; start the readalong voice, or set the start command to auto in /config` }
+    return { code: 'down', error: `nothing answers at ${p.url}; start the readalong voice, or set the start command to auto in readalong's settings` }
   }
   if (!(await isInstalled($, p))) return { code: 'not-installed', error: 'the readalong voice is not installed' }
   // A newer service than this session's plugin: a session started after an update runs it, and
@@ -243,7 +243,7 @@ async function ensureOwn($: $, s: Settings, p: Place): Promise<Problem | null> {
 
 /**
  * When a session starts: brings an installed voice up to this plugin's version and starts it, so
- * the first press finds it ready (the bundled voice is up in about two seconds). Nothing when the
+ * the first press finds it ready (the bundled voice is up in a few seconds). Nothing when the
  * voice is not installed: the first press offers to install it.
  */
 export async function warmUp($: $, s: Settings) {
@@ -257,9 +257,12 @@ export async function warmUp($: $, s: Settings) {
   await ensureUp($, s)
 }
 
-/** The command that installs the voice: the bootstrap script for this system, which fetches uv if need be. */
-export function installCommand($: $, p: Place, withModel: boolean): string[] {
-  const options = ['--progress', 'json', '--no-sound', '--port', String(p.port), ...(withModel ? [] : ['--no-model'])]
+/**
+ * The command that installs the voice: the bootstrap script for this system, which fetches uv if
+ * need be. It stops before it downloads the voice where nothing could be heard, unless `isAnyway`.
+ */
+export function installCommand($: $, p: Place, withModel: boolean, isAnyway: boolean): string[] {
+  const options = ['--progress', 'json', isAnyway ? '--no-sound' : '--no-sentence', '--port', String(p.port), ...(withModel ? [] : ['--no-model'])]
   if (p.isWindows) {
     const script = join(p.sep, $.plugin.root, 'server', 'bootstrap.ps1')
     return ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...options]

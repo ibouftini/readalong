@@ -14,10 +14,22 @@ const setupState = atom({ plugin: 'readalong', key: 'setup' } as const, null)
 
 let isInstalling = false
 
-/** Offers the install under reply `id`; `withModel` false installs the service alone, for a speech server of the user's own. */
+/** The install as it was last drawn, for a session whose state begins again while it runs. */
+let drawn: Setup = null
+
+/** An offer to install, under reply `id` or in the panel; `withModel` false installs the service alone, for a speech server of the user's own. */
+export function offerFor(id: string, withModel: boolean): NonNullable<Setup> {
+  return { id, phase: 'offer', text: '', percent: null, mb: null, step: 1, steps: withModel ? 4 : 3, seconds: 0, withModel, isSilent: false, isReadAfter: false }
+}
+
+/** Offers the install under reply `id`, or in the panel. */
 export async function offerInstall($: $, id: string, withModel: boolean) {
-  const offer: Setup = { id, phase: 'offer', text: '', percent: null, mb: null, step: 1, steps: withModel ? 4 : 3, seconds: 0, withModel }
-  await update($, setupState, now => (now?.phase === 'installing' ? now : offer))
+  await update($, setupState, now => (now?.phase === 'installing' ? now : offerFor(id, withModel)))
+}
+
+/** Draws an install under way again, after /clear, /resume or /branch emptied the session's state. */
+export async function redrawInstall($: $) {
+  await update($, setupState, () => (isInstalling ? drawn : null))
 }
 
 export async function dismissInstall($: $) {
@@ -26,29 +38,33 @@ export async function dismissInstall($: $) {
 
 /**
  * Runs the installer for this system, drawing its progress under the reply that offered it;
- * `onDone` runs once the voice is installed and answers. One install at a time.
+ * `onDone` runs once the voice is installed and answers, and reads that reply where `isReadAfter`.
+ * One that stopped as nothing could be heard here goes on all the same. One install at a time.
  */
-export async function runInstall($: $, onDone: () => Promise<void>) {
+export async function runInstall($: $, isReadAfter: boolean, onDone: () => Promise<void>) {
   const offer = await read($, setupState)
   if (isInstalling || offer === null) return
   isInstalling = true
-  const show = (next: Partial<NonNullable<Setup>>) => update($, setupState, now => (now === null ? now : { ...now, ...next }))
-  await show({ phase: 'installing', text: 'Starting', percent: null, mb: null, step: 1, seconds: 0 })
+  const show = (next: Partial<NonNullable<Setup>>) => update($, setupState, now => (drawn = { ...(now ?? drawn ?? offer), ...next }))
+  await show({ phase: 'installing', text: 'Starting', percent: null, mb: null, step: 1, seconds: 0, isReadAfter })
   // A clock in the panel, so a step that reports no progress of its own is seen to go on.
-  const ticking = $.clock.every(1000, () => void update($, setupState, now => (now?.phase === 'installing' ? { ...now, seconds: now.seconds + 1 } : now)))
+  const ticking = $.clock.every(1000, () => void show({ seconds: (drawn?.seconds ?? 0) + 1 }))
   let failed: string | null = null
+  let isSilent = false
   let isDone = false
   let errors = ''
   let pending = ''
   const said = async (line: string) => {
-    let step: { step?: unknown; text?: unknown; error?: unknown; percent?: unknown; done_mb?: unknown; total_mb?: unknown }
+    let step: { step?: unknown; text?: unknown; error?: unknown; code?: unknown; percent?: unknown; done_mb?: unknown; total_mb?: unknown }
     try {
       step = JSON.parse(line) as typeof step
     } catch {
       return // what a tool beneath the installer printed
     }
-    if (step.step === 'failed') failed = typeof step.error === 'string' && step.error !== '' ? step.error : 'the install stopped'
-    else if (step.step === 'done') isDone = true
+    if (step.step === 'failed') {
+      failed = typeof step.error === 'string' && step.error !== '' ? step.error : 'the install stopped'
+      isSilent = step.code === 'silent'
+    } else if (step.step === 'done') isDone = true
     else if (step.step !== 'warning' && typeof step.text === 'string' && step.text !== '') {
       const isCounted = typeof step.done_mb === 'number' && typeof step.total_mb === 'number' && step.total_mb > 0
       await show({
@@ -62,7 +78,7 @@ export async function runInstall($: $, onDone: () => Promise<void>) {
   try {
     const p = await place($)
     const child = $.process.spawn({
-      argv: installCommand($, p, offer.withModel),
+      argv: installCommand($, p, offer.withModel, offer.isSilent),
       env: { READALONG_HOME: p.home, READALONG_PORT: String(p.port) },
     })
     for await (const { stream, text } of child) {
@@ -80,8 +96,7 @@ export async function runInstall($: $, onDone: () => Promise<void>) {
     if (pending.trim() !== '') await said(pending.trim())
     const ended = await child.result
     if (!isDone && failed === null) {
-      const last = errors.trim().split(/\r?\n/).filter(l => l.trim() !== '').slice(-1)[0]
-      failed = last ?? `the installer ended with ${ended.code ?? ended.signal}`
+      failed = reasonIn(errors) ?? `the installer ended with ${ended.code ?? ended.signal}`
     }
   } catch (err) {
     failed = `the installer could not run (${String(err)})`
@@ -90,12 +105,22 @@ export async function runInstall($: $, onDone: () => Promise<void>) {
     isInstalling = false
   }
   if (failed !== null) {
-    await show({ phase: 'failed', text: failed, percent: null })
+    await show({ phase: 'failed', text: failed, percent: null, isSilent })
+    // Said wherever they are by now: a long install fails long after the press that began it.
+    $.ui.toast(`The readalong voice was not installed: ${failed}`)
     return
   }
   await update($, setupState, () => null)
   $.ui.toast('The readalong voice is installed')
   await onDone()
+}
+
+/** Why the installer stopped, from what it wrote as errors: uv's last error with its causes, which are on the lines after it; else the last line. */
+function reasonIn(errors: string): string | undefined {
+  const lines = errors.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
+  const at = lines.findLastIndex(line => /^error:/i.test(line))
+  const said = at < 0 ? lines.slice(-1) : lines.slice(at)
+  return said.length === 0 ? undefined : said.join(' ').slice(0, 400)
 }
 
 /** Where a step the installer names comes in the install: getting ready, packages, model, test. */

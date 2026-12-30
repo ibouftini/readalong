@@ -20,7 +20,7 @@ export type Player = {
 } | null
 
 /**
- * The install of the voice offered under a reply, by its block id: offered, running (its step,
+ * The install of the voice, offered under a reply, by its block id, or in the /readalong panel, by the panel's: offered, running (its step,
  * and how far along it is in percent where that is known), or stopped, with why. `withModel`
  * false installs the service alone, for a speech server of the user's own.
  */
@@ -37,6 +37,10 @@ export type Setup = {
   /** Seconds since the install started. */
   seconds: number
   withModel: boolean
+  /** Whether it stopped because nothing played on this computer would be heard: it can go on all the same. */
+  isSilent: boolean
+  /** Whether the reply it was offered under is read once the voice is ready. */
+  isReadAfter: boolean
 } | null
 
 /**
@@ -68,10 +72,14 @@ declare module 'claude-code' {
       frame: number
       /** Auto-read as picked in the settings menu; null until picked, so the configured setting applies. */
       autoRead: boolean | null
-      /** The chime before auto-read, as picked in the settings menu; null until picked. */
-      chime: boolean | null
+      /** The chime before auto-read, or off, as picked in the settings menu; null until picked. */
+      chimeSound: 'rise' | 'ripple' | 'chord' | 'off' | null
       /** Whether a microphone in use pauses the reading, as picked in the settings menu; null until picked. */
       micPause: boolean | null
+      /** Whether what is drawn and not read is said to be there, as picked in the settings menu; null until picked. */
+      cues: boolean | null
+      /** Whether the player's letters work at the prompt, as picked in the settings menu; null until picked. */
+      letters: boolean | null
       /** Whether the Advanced settings are unfolded, in the menu and the panel alike. */
       advanced: boolean
       /** How the sentence being read is marked, as picked in the settings menu; null until picked. */
@@ -96,7 +104,6 @@ declare module 'claude-code' {
       lastReply: LastReply
       /** What the voice was doing when /readalong last looked; null before it has. */
       service: Service
-
     }
   }
 }

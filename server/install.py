@@ -10,7 +10,8 @@
     --uv PATH         the uv to install Python packages with (default: found on this computer)
     --progress json   one JSON object per line, for the plugin; `text` (default) is for people
     --no-model        skip the voice model: for use with a speech server of your own only
-    --no-sound        do not play the test sentence
+    --no-sentence     do not play the test sentence
+    --no-sound        the same, and install even where no sound can be heard
     --plugin          also install (or, with --uninstall, remove) the plugin in Claude Code
 
 A full install is started by bootstrap.sh or bootstrap.ps1, which find or fetch uv and run this
@@ -23,9 +24,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -33,6 +36,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -44,24 +48,39 @@ IS_WINDOWS = os.name == 'nt'
 MODEL_FILE = 'kokoro-v1.0.onnx'
 MODEL_URL = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx'
 MODEL_SHA256 = '7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5'
-MODEL_MB = 325
+MODEL_BYTES = 325_532_387
+MODEL_MB = MODEL_BYTES // 1_000_000
 
 # What the install holds of this plugin's, as (the plugin's file, the install's).
-CODE = [('server/serve.py', 'server/serve.py'), ('server/voices.npz', 'voices.npz'), ('assets/chime.wav', 'chime.wav')]
+CODE = [
+    ('server/serve.py', 'server/serve.py'),
+    ('server/voices.npz', 'voices.npz'),
+    ('assets/chimes/rise.wav', 'chimes/rise.wav'),
+    ('assets/chimes/ripple.wav', 'chimes/ripple.wav'),
+    ('assets/chimes/chord.wav', 'chimes/chord.wav'),
+]
 # The files that decide which Python and packages are installed.
 PACKAGES = [
     ('server/pyproject.toml', 'server/pyproject.toml'),
     ('server/uv.lock', 'server/uv.lock'),
     ('server/.python-version', 'server/.python-version'),
 ]
+# Where those files give the version of readalong itself.
+OWN_VERSION = re.compile(rb'(name = "readalong-server"\r?\n)version = "[^"]*"\r?\n')
 # The plugin's data folder, as Claude Code names it: the plugin's name, then its marketplace's.
 PLUGIN_DATA = 'readalong-readalong'
-TEST_SENTENCE = 'Readalong is ready. Press play under any reply to hear it.'
+TEST_SENTENCE = 'Readalong is ready. Press the loudspeaker above any reply to hear it.'
 LOCK_STALE_S = 30 * 60
+# Asks the voice on this computer directly, whatever proxy the system or the environment names.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class Stop(Exception):
-    """The install cannot go on; the message says why, and what to do."""
+    """The install cannot go on; the message says why, and what to do, and `code` which of these it is, where the plugin asks."""
+
+    def __init__(self, message: str, code: str = '') -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class Out:
@@ -294,16 +313,30 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def packages_stamp(base: Path, names: list[str]) -> str:
-    """One hash of the files that decide the packages; '' when one is missing."""
+def packages_stamp(base: Path, names: list[str], with_version: bool = False) -> str:
+    """
+    One hash of the files that decide the packages; '' when one is missing. readalong's own version,
+    which changes with every release, is left out unless `with_version`, as it was counted up to
+    0.2.3: a release with the same packages then needs no uv to reach the voice.
+    """
     digest = hashlib.sha256()
     for name in names:
         try:
-            digest.update((base / name).read_bytes())
+            said = (base / name).read_bytes()
         except OSError:
             return ''
+        digest.update(said if with_version else OWN_VERSION.sub(rb'\1', said))
         digest.update(b'\0')
     return digest.hexdigest()
+
+
+def packages_held(home: Path, ready: dict[str, Any]) -> str:
+    """The stamp of the packages an install holds; '' when they are not those of its own files, as after an update cut short."""
+    names = [dst for _, dst in PACKAGES]
+    stamp = packages_stamp(home, names)
+    # An install from before the first release has no stamp: its own copies of the files tell what it holds.
+    is_whole = ready.get('packages') in (None, '', stamp, packages_stamp(home, names, with_version=True))
+    return stamp if is_whole else ''
 
 
 def differs(src: Path, dst: Path) -> bool:
@@ -432,7 +465,7 @@ def run_quiet(command: list[str], **options: Any) -> subprocess.CompletedProcess
 def stop_unused(home: Path, port: int) -> None:
     """Stops the voice the test started, unless a Claude Code session uses it already."""
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=2) as response:
+        with DIRECT.open(f'http://127.0.0.1:{port}/health', timeout=2) as response:
             if json.loads(response.read()).get('sessions', 0) > 0:
                 return
     except (urllib.error.URLError, OSError, ValueError):
@@ -479,11 +512,13 @@ def copy_files(home: Path, pairs: list[tuple[str, str]]) -> None:
             raise Stop(f'{ROOT / src} is missing; the plugin folder is incomplete')
         if differs(ROOT / src, home / dst):
             put(ROOT / src, home / dst)
-    # The start script of the unreleased first readalong: the plugin now starts the voice itself.
-    try:
-        (home / 'run').unlink()
-    except OSError:
-        pass
+    # What earlier versions held: the start script of the unreleased first readalong (the plugin now
+    # starts the voice itself), and the one chime there was up to 0.2.3.
+    for former in ('run', 'chime.wav'):
+        try:
+            (home / former).unlink()
+        except OSError:
+            pass
 
 
 def sync_packages(home: Path, uv: str, out: Out | None = None) -> None:
@@ -501,7 +536,10 @@ def sync_packages(home: Path, uv: str, out: Out | None = None) -> None:
 
 
 def fetch(url: str, part: Path, out: Out) -> None:
-    """Downloads `url` to `part`, going on from what an earlier run left there."""
+    """
+    Downloads `url` to `part`, going on from what an earlier run left there. A connection closed
+    before the end raises, as a lost one does, and leaves what came to go on from.
+    """
     have = part.stat().st_size if part.exists() else 0
     request = urllib.request.Request(url, headers={'Range': f'bytes={have}-'} if have else {})
     try:
@@ -515,13 +553,17 @@ def fetch(url: str, part: Path, out: Out) -> None:
         is_resumed = have > 0 and getattr(response, 'status', 200) == 206
         if not is_resumed:
             have = 0
-        total = have + int(response.headers.get('Content-Length') or 0)
+        length = int(response.headers.get('Content-Length') or 0)
+        total = have + length if length else MODEL_BYTES
         with open(part, 'ab' if is_resumed else 'wb') as dst:
             while chunk := response.read(1 << 18):
                 dst.write(chunk)
                 have += len(chunk)
                 out.progress('model', 'Downloading the voice model', have, total)
     out.end_progress()
+    # The library calls a connection closed early the end of the file: only the size tells.
+    if have < total:
+        raise OSError(f'the connection closed after {have >> 20} of {total >> 20} MB')
 
 
 def fetch_with_curl(url: str, part: Path) -> bool:
@@ -544,24 +586,33 @@ def get_model(home: Path, out: Out) -> None:
     part = home / f'{MODEL_FILE}.part'
     out.note(f'Downloading Kokoro-82M from github.com/thewh1teagle/kokoro-onnx (about {MODEL_MB} MB, once)')
     why = ''
-    for attempt in range(4):
+    failures = wrong = 0
+    while failures < 4 and wrong < 2:
+        had = part.stat().st_size if part.exists() else 0
         try:
             fetch(url, part, out)
-        except (urllib.error.URLError, OSError) as err:
+        except (OSError, http.client.HTTPException) as err:
             out.end_progress()
-            why = str(getattr(err, 'reason', err))
+            why = str(getattr(err, 'reason', None) or err)
             if 'CERTIFICATE' in why.upper() and fetch_with_curl(url, part):
                 why = ''
             else:
-                time.sleep(2 * (attempt + 1))
+                # A slow line that drops now and then gets there: only tries that bring nothing count.
+                came = part.stat().st_size if part.exists() else 0
+                failures = 1 if came > had else failures + 1
+                time.sleep(2 * failures)
                 continue
         if part.exists() and sha256(part) == MODEL_SHA256:
             os.replace(part, model)
             return out.ok('downloaded, checksum matches')
-        # Not the file expected: what is there is dropped, so the next try starts clean.
+        # Not the file expected: what is there is dropped, so the next try starts clean. Counted on
+        # its own, as a try that brings a whole wrong file must not count as progress.
         part.unlink(missing_ok=True)
-        why = why or 'the checksum of what arrived does not match'
-    raise Stop(f'the voice model could not be downloaded ({why}); run this again to try once more')
+        wrong += 1
+        why = 'the checksum of what arrived does not match'
+    host = urllib.parse.urlsplit(url).hostname
+    goes_on = ', and it goes on from what has arrived' if part.exists() else ''
+    raise Stop(f'the voice model could not be downloaded from {host} ({why}); try again{goes_on}')
 
 
 def call(port: int, token: str, route: str, body: dict[str, Any], timeout: float = 60) -> dict[str, Any]:
@@ -571,7 +622,7 @@ def call(port: int, token: str, route: str, body: dict[str, Any], timeout: float
         headers={'Content-Type': 'application/json', 'X-Readalong-Token': token},
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with DIRECT.open(request, timeout=timeout) as response:
             return json.loads(response.read())
     except urllib.error.HTTPError as err:
         try:
@@ -591,7 +642,7 @@ def test_voice(home: Path, port: int, with_model: bool, with_sound: bool, out: O
         raise Stop(started.stderr.strip() or 'the voice did not start')
     out.ok(f'the voice answers on 127.0.0.1:{port}')
     token = (home / 'token').read_text().strip()
-    sound: dict[str, Any] = {'sound': 'chime'}
+    sound: dict[str, Any] = {'sound': 'rise'}
     if with_model:
         with out.working('Making a test sentence'):
             made = call(port, token, '/v1/clips', {'input': TEST_SENTENCE, 'voice': 'af_heart', 'speed': 1})
@@ -666,7 +717,7 @@ def install_plugin(out: Out) -> None:
         return out.warn(
             "Claude Code's command was not found, so install the plugin from Claude Code. "
             f'In a terminal: start claude and run  /plugin install readalong --marketplace {source}  '
-            f'In VS Code: type /plugin, add {source} under Marketplaces, then install readalong under Plugins.'
+            f'In VS Code: type / and pick Manage plugins, add {source} under Marketplaces, then install readalong under Plugins.'
         )
     command = [claude, 'plugin', 'install', 'readalong', '--marketplace', source, '--scope', 'user']
     done = run_quiet(command, stdin=subprocess.DEVNULL)
@@ -693,7 +744,7 @@ def preface(args: argparse.Namespace, uv: str | None, out: Out) -> None:
         return
     lines = [
         out.paint('1', 'readalong setup'),
-        'A local voice that reads Claude Code replies aloud. English only for now.',
+        'A local voice that reads Claude Code replies aloud, each sentence in its own language.',
         '',
         'This will:',
         f'  1. check this computer, and use uv at {uv}' if uv else '  1. check this computer',
@@ -701,7 +752,7 @@ def preface(args: argparse.Namespace, uv: str | None, out: Out) -> None:
     ]
     if not args.no_model:
         lines.append(f'  3. download the Kokoro-82M voice model (about {MODEL_MB} MB) and check its SHA-256')
-    lines.append(f'  {out.steps - (1 if args.plugin else 0)}. start the voice, ' + ('say a test sentence' if not args.no_sound else 'test it') + ', then stop it again')
+    lines.append(f'  {out.steps - (1 if args.plugin else 0)}. start the voice, ' + ('say a test sentence' if with_sentence(args) else 'test it') + ', then stop it again')
     if args.plugin:
         lines.append(f'  {out.steps}. add the readalong plugin to Claude Code, for your user')
     lines += [
@@ -712,6 +763,24 @@ def preface(args: argparse.Namespace, uv: str | None, out: Out) -> None:
         'To remove it all: uninstall the plugin in Claude Code, or run this again with --uninstall.',
     ]
     out._write('\n'.join(lines) + '\n')
+
+
+def with_sentence(args: argparse.Namespace) -> bool:
+    """Whether the test sentence is played, and not only made."""
+    return not (args.no_sound or args.no_sentence)
+
+
+def check_sound(is_anyway: bool, out: Out) -> None:
+    """Stops an install whose voice could not be heard before it downloads the packages and the voice; `is_anyway`, warns."""
+    asked = run_quiet([sys.executable, '-I', str(ROOT / 'server' / 'serve.py'), 'sound'], timeout=60)
+    why = asked.stderr.strip()
+    if asked.returncode == 0 or why == '':
+        return
+    if is_anyway:
+        return out.warn(why)
+    if out.is_json:
+        raise Stop(why, 'silent')  # the plugin offers to go on
+    raise Stop(f'{why}. To install the voice all the same, run setup.sh with --no-sound')
 
 
 def install(args: argparse.Namespace, out: Out) -> None:
@@ -726,6 +795,7 @@ def install(args: argparse.Namespace, out: Out) -> None:
     if uv is None:
         raise Stop('uv was not found; start the install with setup.sh or setup.ps1, which fetch it')
     out.ok(f'uv at {uv}')
+    check_sound(args.no_sound, out)
 
     lock = Lock(home)
     if not lock.take():
@@ -756,7 +826,7 @@ def install(args: argparse.Namespace, out: Out) -> None:
         lock.release()
 
     out.step('test', 'Starting the voice and testing it')
-    test_voice(home, args.port, has_model, not args.no_sound, out)
+    test_voice(home, args.port, has_model, with_sentence(args), out)
     if not out.is_json:
         # From a terminal nothing is left running; the plugin, which reads at once, keeps it.
         stop_unused(home, args.port)
@@ -770,7 +840,7 @@ def install(args: argparse.Namespace, out: Out) -> None:
         out.emit('done', 'The voice is installed')
     else:
         spent = clock(time.monotonic() - out.started)
-        print(f'\n{out.paint("1;32", "Done")} in {spent}. Start a new Claude Code session: a play button appears under each reply.')
+        print(f'\n{out.paint("1;32", "Done")} in {spent}. Start a new Claude Code session: a loudspeaker button (in a terminal, the words read aloud) appears above each reply.')
         print('In a terminal, /readalong opens the player and the settings, all by keyboard.')
         print('To remove everything: uninstall the plugin in Claude Code, or run this setup again with --uninstall.')
 
@@ -786,8 +856,7 @@ def update(args: argparse.Namespace) -> str:
         return 'absent'
     ready = read_ready(home)
     wanted = packages_stamp(ROOT, [src for src, _ in PACKAGES])
-    # An install from before the first release has no stamp: its own copies of the files tell what it holds.
-    held = ready.get('packages') or packages_stamp(home, [dst for _, dst in PACKAGES])
+    held = packages_held(home, ready)
     # No ready.json: an install from before the first release, or one cut short, perhaps while uv installed the packages;
     # uv makes them whole again, and quickly when they already are.
     is_resync = wanted != held or not ready
@@ -864,6 +933,7 @@ def main() -> int:
     parser.add_argument('--update', action='store_true')
     parser.add_argument('--uninstall', action='store_true')
     parser.add_argument('--no-model', action='store_true')
+    parser.add_argument('--no-sentence', action='store_true')
     parser.add_argument('--no-sound', action='store_true')
     parser.add_argument('--plugin', action='store_true')
     args = parser.parse_args()
@@ -884,7 +954,7 @@ def main() -> int:
         if args.update:
             print(json.dumps({'state': 'failed', 'error': str(err)}), flush=True)
         elif out.is_json:
-            out.emit('failed', error=str(err))
+            out.emit('failed', error=str(err), code=err.code)
         else:
             print(f'\nSetup stopped: {err}', file=sys.stderr)
         return 1

@@ -5,8 +5,8 @@
 <h3 align="center">Listen to Claude Code's replies while you read them.</h3>
 
 <p align="center">
-  Press play under a reply to hear it. The sentence being read is highlighted, so you can follow
-  along in the text. Everything runs on your computer, so nothing is sent online and no Claude
+  Press the loudspeaker above a reply to hear it. The sentence being read is highlighted, so you can
+  follow along in the text. Everything runs on your computer, so nothing is sent online and no Claude
   tokens are used.
 </p>
 
@@ -42,30 +42,47 @@ Before you start, check that you have:
 
 1. Type `/` and pick **Manage plugins**.
 2. Under **Marketplaces**, enter `ibouftini/readalong` and press **Add**.
-3. Under **Plugins**, install readalong.
+3. Under **Plugins**, install readalong and choose **Install for you**.
 
-Then start a new Claude Code session. A play button now appears under each reply. The first time
-you press it, readalong asks to download the voice. On a good connection this takes a minute or
-two, and you can keep working meanwhile. The reply is read as soon as the download finishes.
+**In the desktop app**, install it from a terminal or from VS Code as above. Plugins installed for
+your user account also load in the app's **Code** tab, in sessions that run on your computer.
+
+Then start a new Claude Code session. A loudspeaker button now appears above each reply; in a
+terminal, it is the words `read aloud`:
+
+<img src="assets/vscode-reply.png" alt="A reply in VS Code, with a loudspeaker button and a gear button above its first line" width="560">
+
+The first time you press it, readalong asks to download the voice. On a good connection this takes
+a minute or two, and you can keep working meanwhile. The reply is read as soon as the download
+finishes. In a terminal, you can also do this from the keyboard: type `/readalong`, then press `i`.
 
 **With the setup script**, the plugin and the voice are installed together. The script then plays
 a test sentence, so you know it works:
 
+On Linux or macOS:
+
 ```bash
 git clone https://github.com/ibouftini/readalong
-sh readalong/setup.sh                                                     # Linux, macOS
-powershell -ExecutionPolicy Bypass -File readalong\setup.ps1              # Windows
+sh readalong/setup.sh
 ```
 
-Add `--voice-only` to install only the voice.
+On Windows:
+
+```powershell
+git clone https://github.com/ibouftini/readalong
+powershell -ExecutionPolicy Bypass -File readalong\setup.ps1
+```
+
+Add `--voice-only` to install only the voice, or `--no-sound` to skip the test sentence.
 
 ### Without Git
 
 Download the source code zip of the
 [latest release](https://github.com/ibouftini/readalong/releases/latest) and unzip it. Rename the
-folder to `readalong`, then run the setup script from it as shown above. Claude Code reads the
-plugin from that folder, so keep it where it is. To update, unzip the next release into the same
-folder and start a new Claude Code session.
+folder that holds `setup.sh` to `readalong`. Open a terminal in the folder that contains it, then run
+the setup script as shown above, without the `git clone` line. Claude Code reads the plugin from that
+folder, so keep it where it is. To update, unzip the next release into the same folder and start a
+new Claude Code session.
 
 To install Git instead:
 
@@ -81,14 +98,24 @@ Without Git, installing from `/plugin` or the VS Code menu fails with the messag
 
 ### Systems
 
-Nothing else has to be installed beforehand. The install downloads
-[uv](https://docs.astral.sh/uv/), which sets up the exact Python version and packages the voice was
-tested with. This copy of Python is kept apart from any Python you already have. The voice runs on:
+Nothing else has to be installed beforehand. If you don't have [uv](https://docs.astral.sh/uv/),
+the install downloads it. uv then sets up Python 3.12 and the exact packages the voice was tested
+with, apart from any Python you already have. The voice runs on:
 
 - Windows 10 and 11 (x64, and ARM through Windows 11's x64 emulation)
 - macOS 13 or later (Apple silicon and Intel)
 - Linux (x64 and ARM), where the sound is played by PipeWire, PulseAudio, ALSA or FFmpeg,
   whichever you have
+
+**The sound plays on the computer Claude Code runs on.** If you work over SSH, in a container or in
+a cloud session, that is not the computer in front of you, so you would hear nothing. On a Linux
+computer with no sound output, the install says so and stops before it downloads the voice. You can
+then choose **Install anyway**, or run the setup script with `--no-sound`. In WSL, the sound plays
+through Windows if Linux has no player of its own.
+
+**Behind a company proxy**, set `HTTPS_PROXY` before you start Claude Code. The install downloads
+from `astral.sh`, `github.com`, `githubusercontent.com`, `pypi.org` and `pythonhosted.org`, and from
+their subdomains.
 
 ### Remove it
 
@@ -102,14 +129,17 @@ To remove readalong, uninstall the plugin. In a terminal, run:
 
 In VS Code, type `/`, pick **Manage plugins**, then uninstall readalong under **Plugins**. If you
 used the setup script, run it again with `--uninstall` from the same place:
-`sh readalong/setup.sh --uninstall`, or `readalong\setup.ps1 --uninstall` on Windows. This also
-removes the marketplace.
+`sh readalong/setup.sh --uninstall`, or on Windows
+`powershell -ExecutionPolicy Bypass -File readalong\setup.ps1 --uninstall`. This also removes the
+marketplace.
 
-Everything the install added sits in one folder, `~/.claude/plugins/data/readalong-readalong`,
-which Claude Code deletes together with the plugin. If the voice is running at that moment, it
-stops within a few seconds. The only other files it makes are short sound clips in your temporary
-folder, which it deletes when it stops. readalong never changes your shell settings, installs
-system packages, or adds anything that starts with your computer.
+The voice sits in one folder, `~/.claude/plugins/data/readalong-readalong`. When you uninstall the
+plugin, Claude Code may ask what to do with its saved data: choose to delete it, and the voice goes
+too. If you keep it, about 800 MB stays. If the voice is running at that moment, it stops within a
+few seconds. Outside that folder, readalong makes only short sound clips in your temporary folder,
+which it deletes when it stops, and a small file with the settings you picked, in
+`~/.claude/plugins/store`. readalong never changes your shell settings, installs system packages, or
+adds anything that starts with your computer.
 
 Two things stay because you added them yourself: the marketplace entry in Claude Code (under
 **Marketplaces** in `/plugin`), and the cloned folder if you used the setup script.
@@ -119,35 +149,48 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **Follow along.** The sentence being read is highlighted, and the text not read yet is dim. To
   light up each word as it is spoken, pick **Word** under Follow in the gear menu. To turn the
   dimming off, pick **Plain** under Unread.
-- **Player.** Under the reply, you can go to the previous or next sentence, pause, stop, and set the
-  speed from 0.5x to 2x. Changing the speed restarts the current sentence.
-- **Long replies.** A reply too tall for the screen is shown ten lines at a time while it is read.
+- **Player.** Above the reply, you can go to the previous or next sentence, pause, stop, and set the
+  speed from 0.5x to 2x. After a pause or a change of speed, the current sentence is read again from
+  its start.
+- **Reading on.** If you stop a reading or send a message during it, readalong keeps the place. The
+  loudspeaker becomes a play button that reads on from there, with a button beside it to start over.
+  The place is kept until you close the session.
+- **Long replies.** A reply of more than ten lines is shown in a small window while it is read.
   Whole lines move up as the reading goes on, so the sentence being read stays in view. ▲ and ▼ show
   that there is more above or below. **Show the whole reply** in the player turns this off, and
   readalong remembers that choice.
 - **Auto-read.** Turn it on in the gear menu to have each answer read when Claude finishes it. A
-  soft chime plays first.
+  short chime plays first. An answer that finishes while you listen to another one does not cut it
+  off: you hear its chime, and you can play it afterwards.
+- **Chime.** Pick **Rise** (two quick notes going up), **Ripple** (a short run of notes), **Chord**
+  (one low chord) or **Off**. You hear each one as you pick it.
 - **Voices.** Heart (American woman), Emma (British woman) and Michael (American man) are three of
-  the English voices of Kokoro, the voice model readalong uses. Each one says hello when you pick
-  it. Changing the voice restarts the current sentence.
+  the English voices of Kokoro, the voice model readalong uses. Pick one and it says its name. During
+  a reading, the current sentence is read again in the new voice instead.
 - **Highlight.** The gear menu sets a marker or an underline, in one of six colours. `/readalong`
-  also takes a custom colour as a hex code.
-- **What is read.** File paths, line numbers, dates, units and simple maths are read as words.
-  Code blocks, tables, equations on their own lines (`$$ … $$`) and web addresses are skipped. Links
-  are read by their text.
+  also takes a colour of your own, as a code such as `#FFB3C7`.
+- **What is read.** File paths, line numbers, dates, prices, units and simple maths are read as words.
+  Links are read by their text. Code blocks, tables, formulas on their own lines (`$$ … $$`) and
+  web addresses are skipped, and the voice says so in a word or two: "code, 3 lines", "table, 4
+  rows", "link". It also says the numbers of a list, and "done" or "to do" for a checkbox. To skip in
+  silence, open **Advanced** in the gear menu and pick **Silent** under Skipped.
 - **Microphone.** Sending a message stops the reading. A program that starts using your microphone,
   for dictation or a call, pauses it, and play goes on from the same sentence. An answer that
-  finishes during that time is not read automatically, but its play button still works. On macOS
-  14.2 or later, Siri listening for "Hey Siri" does not count, nor does talking to Siri. Apple's own
-  dictation does; during it, automatic reading is held for a minute at most, so an answer that
-  finishes later in a long dictation may be read while macOS mutes it. To have it read on whatever
-  records, open **Advanced** in the gear menu and pick **Ignore** under Microphone.
-- **Several sessions.** If Claude Code is open in several projects, two answers are never read over
-  each other. An answer that finishes during another reading only plays its chime.
+  finishes during that time is not read automatically, but its loudspeaker button still works. To keep
+  reading whatever uses the microphone, open **Advanced** in the gear menu and pick **Ignore** under
+  Microphone.
+- **Microphone on macOS.** On macOS 14.2 or later, Siri does not pause the reading. Apple's own
+  dictation does, but it holds automatic reading for a minute at most: an answer that finishes later
+  in a long dictation may be read while macOS mutes it.
+- **Several sessions.** If Claude Code is open in several projects, only one answer is read at a time.
+
+A long reply being read in VS Code:
+
+<img src="assets/vscode-reading.png" alt="A reply being read in VS Code: the player's buttons, the sentence being read marked in blue and the rest dim, in a window with ▲ and ▼" width="560">
 
 ### In a terminal
 
-The buttons under a reply work only in Claude Code's fullscreen layout. In the classic layout,
+The buttons above a reply work only in Claude Code's fullscreen layout. In the classic layout,
 mouse clicks never reach a plugin. Claude Code may pick either layout for each session, so type
 `/tui fullscreen` once to keep the same one. Claude Code then restarts the session in that layout
 and keeps the conversation.
@@ -156,14 +199,18 @@ In both layouts, the keyboard works too. Type a letter and press Enter:
 
 - `r` reads the last answer.
 - `b` goes back, `p` pauses or resumes, `n` skips ahead and `s` stops. In a long reply, `w` switches
-  between the ten-line window and the whole reply. The player shows these letters while it reads.
-- These one-letter messages go to readalong only, and Claude Code shows a short note about it. A
-  longer message goes to Claude as usual and stops the reading.
+  between the small window and the whole reply. The player shows these letters while it reads.
+- These one-letter messages go to readalong only, and Claude Code shows a short note about it. Any
+  other message goes to Claude as usual and stops the reading. When nothing is being read, only `r` is
+  taken.
+- To answer Claude with one of these letters, pause first: while the reading is paused, only `p` and
+  `r` are taken. To send every letter to Claude, open **Advanced** in the settings and turn
+  **Letters** off.
 
-`/readalong` opens a panel with the same controls, the speed, all the settings and the voice's
-status. You can also stop the voice there with `x`. Move with Tab or the arrow keys, select with
-Enter, close with Esc. In the fullscreen layout, it opens beside the conversation when the window
-is at least 110 columns wide.
+`/readalong` opens a panel with the reading controls, the speed, the settings of the gear menu and
+the voice's status. It works in both layouts, and from it you can install the voice (`i`) or stop it
+(`x`). Move with Tab or the arrow keys, select with Enter, close with Esc. In the fullscreen layout,
+it opens beside the conversation when the window is at least 110 columns wide.
 
 A long reply being read in a terminal:
 
@@ -172,6 +219,13 @@ A long reply being read in a terminal:
 The `/readalong` panel during a reading:
 
 <img src="assets/terminal-panel.png" alt="The /readalong panel while a reply is read: its controls and the sentence being read, then the speed, auto-read, chime, voice, highlight, follow, unread and colour settings, and the voice's status" width="760">
+
+### With a screen reader
+
+In VS Code and the desktop app, every button has a name, such as "Read aloud" or "Next sentence". In
+a terminal, use the letters above and `/readalong`, which need no mouse. To hear only one voice at a
+time, pause your screen reader before you start a reading. This has not been tested yet by people who
+use a screen reader. If something gets in your way, please open an issue.
 
 ## Languages
 
@@ -183,12 +237,14 @@ How a language sounds depends on whether Kokoro has a voice for it:
 | Languages | Read by |
 |---|---|
 | English | the voice you picked: Heart, Emma or Michael |
-| French, Spanish, Italian, Portuguese (Brazil), Hindi | a native voice for that language. If you picked Michael, it is a man's voice, except in French, where Kokoro has only a woman's voice. |
+| French, Spanish, Italian, Portuguese (Brazil), Hindi | a native voice for that language: Siwis in French, Dora or Alex in Spanish, for example. If you picked Michael, it is a man's voice, except in French, where Kokoro has only a woman's voice. |
 | German, Dutch | the voice you picked, using German or Dutch pronunciation. Kokoro has no voice for these languages, so you will hear an English accent. |
 
 **Some languages are not read yet:** Japanese, Chinese, Korean, Russian, Greek, Arabic, Hebrew and
-Thai. Another language's voice would be hard to understand, so the play button explains this
+Thai. Another language's voice would be hard to understand, so the loudspeaker button explains this
 instead. It then offers to read the parts of the reply in other languages.
+
+Other languages, such as Polish or Turkish, are not recognised, and are read as if they were English.
 
 <details>
 <summary><b>How readalong picks the language of a sentence</b></summary>
@@ -203,8 +259,8 @@ instead. It then offers to read the parts of the reply in other languages.
 - **English inside another language keeps the sentence's voice.** In a French sentence, an English
   error message or button name (« Cannot read properties of undefined », **Save all changes**) is
   read by the French voice with English pronunciation.
-- **A sentence can change language after a comma.** In "She whispered, c'est plus facile que tu ne
-  le crois", the first part is read in English and the second in French.
+- **A sentence can change language after a comma.** In "She whispered to him, c'est plus facile
+  que tu ne le crois", the first part is read in English and the second in French.
 - **Translations are read in their language.** In a line such as "French: Fichier introuvable", the
   label is read in English and the translation in French. A heading that names a language, like
   "### German", does the same for the lines under it. When the words after the label are English
@@ -220,9 +276,10 @@ instead. It then offers to read the parts of the reply in other languages.
 
 ## Settings
 
-The gear menu and `/readalong` cover the settings you will change most. All of them are also in
-`/config` in Claude Code. If you change a setting there after picking it in the menu, the `/config`
-value is the one used.
+The gear menu and `/readalong` cover the settings you will change most. What you pick there is kept
+for your next sessions. In a terminal, all the settings are also in `/config`. In VS Code, type `/`,
+pick **Manage plugins**, then **Configure options** on readalong's row. If you change a setting there
+after picking it in the menu, the `/config` value is the one used.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -233,8 +290,10 @@ value is the one used.
 | `highlightColor` | `yellow` | `yellow`, `orange`, `red`, `green`, `teal`, `blue`, or `custom` |
 | `customColor` | | With `custom`: a hex code, `#RRGGBB` or `#RGB`, such as `#FFB3C7` |
 | `autoRead` | `false` | Read each answer when Claude finishes it |
-| `chime` | `true` | Play a chime before an answer is read automatically, or when an answer is ready while another session's is being read |
+| `chimeSound` | `rise` | The chime before an answer is read automatically, or when an answer is ready while another is being read: `rise`, `ripple`, `chord`, or `off` |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
+| `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
+| `letters` | `true` | Letters sent alone, such as `r` and `p`, control the reading. With `false`, they all go to Claude |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |
 | `voice` | `heart` | The English voice: `heart`, `emma`, `michael`, or `other` |
 | `otherVoice` | | With `other`: a voice name your speech server knows, such as `af_bella` for Kokoro |
@@ -246,8 +305,8 @@ value is the one used.
 readalong can also use another speech server, such as
 [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), which offers more voices. The server
 needs an OpenAI-compatible `/v1/audio/speech` endpoint that returns WAV. Set `server` to its
-address. readalong still plays the sound itself, so the play button offers to install that part
-(about 80 MB, without the voice model).
+address. readalong still plays the sound itself, so the loudspeaker button offers to install that
+part (about 80 MB, without the voice model).
 
 A few features depend on the readalong voice. Without its word timings, the highlight follows
 sentences instead of words. Such a server also reads in a single voice, so every sentence is sent
@@ -261,17 +320,25 @@ is running, for how long and for how many sessions. It can also stop it.
 
 | | |
 |---|---|
-| **Starts** | When a Claude Code session starts, if the voice is installed. This takes about two seconds. With auto-read on, it also starts when Claude begins an answer, if it had stopped, so the answer is heard as soon as it ends. Opening VS Code or a terminal without Claude Code does not start it. |
-| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read (pressing play starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
+| **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read on, it also starts when Claude begins an answer, if it had stopped, so the answer is heard as soon as it ends. Opening VS Code or a terminal without Claude Code does not start it. |
+| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
 | **Uses** | About 800 MB of memory while it runs. It uses the processor only while it makes speech. |
-| **Listens** | Only on your own computer, at `127.0.0.1:8881` (set `READALONG_PORT` to change the port). It answers only requests that carry a key stored in its folder, which only your user can read. A web page or another user on the computer cannot make it speak. |
-| **Sends** | Nothing. It downloads only during the install: uv if you don't have it, Python with the packages listed in [`server/uv.lock`](server/uv.lock), and the voice model, whose SHA-256 checksum is verified. |
+| **Listens** | Only on your own computer, at `127.0.0.1:8881` (set `READALONG_PORT` to change the port). Playing sound needs a key stored in its folder, which only your user can read, so a web page or another user on the computer cannot make it speak. Without the key, a program can only ask whether the voice is running, or have text turned into a sound file. |
+| **Sends** | Nothing. If you set `server` to a speech server of your own, the text to be read is sent to that address. |
+| **Downloads** | During the install: uv if you don't have it, Python with the packages listed in [`server/uv.lock`](server/uv.lock), and the voice model. The packages and the model are verified against their SHA-256 checksums. After an update of the plugin, only the packages that changed are downloaded. |
 
 The setup script starts the voice once to play its test sentence, then stops it.
 
 The voice is installed in `~/.claude/plugins/data/readalong-readalong`. To put it somewhere else,
 set `READALONG_HOME`. You will then have to delete that folder yourself when you uninstall. When
 the plugin is updated, the voice updates itself at the next session start.
+
+Up to version 0.2.3, the voice on Windows and Linux could send usage data to Microsoft. This came
+from ONNX Runtime, the library that runs the voice model, which collects usage data unless it is told
+not to. On a Linux test computer, the data held a random device id, the system, the processor, the
+amount of memory, the kind of network, and the path of the voice's Python, which contains the account
+name. It held none of the text read. Windows was not tested. Version 0.3.0 turns this off. On Linux,
+it also deletes what the library had saved in the voice's folder.
 
 On its first start, the voice saves a second copy of the model that also gives the time each word
 starts (`kokoro-v1.0.timed.onnx`, 325 MB, in the same folder). Word highlighting needs it, and the
@@ -282,16 +349,18 @@ calls the Claude model.
 
 ## If something goes wrong
 
-- **No play button.** The button only appears in sessions started after the install, so start a
-  new Claude Code session. Run `/plugin` to check that readalong is listed and enabled.
-- **The install stops.** The panel under the reply explains why and offers to try again. An
-  interrupted download resumes where it stopped. To see every step, run the setup script from a
-  terminal instead.
-- **No sound.** The voice logs what it does in `server.log`, in its folder (see
+- **No loudspeaker button.** It only appears in sessions started after the install, so start a
+  new Claude Code session. A reply that is only code or tables has none. Run `/plugin` to check that
+  readalong is listed and enabled.
+- **The install stops.** The message above the reply explains why and offers to try again. An
+  interrupted download of the voice model resumes where it stopped. To see every step, run the setup
+  script from a terminal instead.
+- **No sound.** If you work over SSH or in a container, see [Systems](#systems). The voice logs what
+  it does in `server.log`, in its folder (see
   [What runs on your computer](#what-runs-on-your-computer)). On Linux, check that `pw-play`,
   `paplay`, `aplay` or `ffplay` is installed.
 
-When you report a problem, please include your system, the message shown under the reply, and the
+When you report a problem, please include your system, the message shown above the reply, and the
 last lines of `server.log`.
 
 ## Coming next
@@ -310,10 +379,13 @@ These plans may change. If one of them matters to you, open an issue.
 ## Development
 
 ```bash
-claude plugin validate .                                                   # the manifest and hooks
-claude plugin test .                                                       # tests/*.test.ts(x)
-python3 -m unittest discover -s server -p 'test_*.py'                      # the service, no model needed
+claude plugin validate .
+claude plugin test .
+python3 -m unittest discover -s server -p 'test_*.py'
 ```
+
+The first checks the manifest and the hooks, the second runs `tests/`, and the third tests the
+service, without the voice model.
 
 The [voice workflow](.github/workflows/voice.yml) installs the voice the way a user would, on Linux
 (x64 and ARM), macOS (Apple silicon and Intel) and Windows. It then checks that the voice speaks,
@@ -325,4 +397,7 @@ MIT. readalong is not made by or affiliated with Anthropic.
 
 - Voice: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache-2.0), run with
   [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT). See `licenses/kokoro.txt`.
+- Chimes: Rise is `up` from [decent_notification_sounds](https://github.com/stwime/decent_notification_sounds)
+  (CC0). Ripple and Chord are Tethys and Ceres from the
+  [Android Open Source Project](https://source.android.com) (Apache-2.0). See `licenses/chimes.txt`.
 - Icons: [Lucide](https://lucide.dev) (ISC) and Feather (MIT). See `licenses/lucide.txt`.

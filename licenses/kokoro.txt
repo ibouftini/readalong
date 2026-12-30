@@ -1,7 +1,8 @@
 The readalong voice
 ===================
 
-server/voices.npz holds the "af_heart" voice of Kokoro-82M, taken unchanged from the voices file of
+server/voices.npz holds twelve voices of Kokoro-82M (af_heart, am_michael, bf_emma, ef_dora, em_alex,
+ff_siwis, hf_alpha, hm_omega, if_sara, im_nicola, pf_dora, pm_alex), taken unchanged from the voices file of
 kokoro-onnx (voices-v1.0.bin, model-files-v1.0 release). setup.sh downloads the Kokoro-82M model as
 exported to ONNX by kokoro-onnx (kokoro-v1.0.onnx, SHA-256
 7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5).

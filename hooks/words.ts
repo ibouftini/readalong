@@ -17,6 +17,16 @@ const VERSUS = /\b[Vv]s\b\.?(?=\s)/g
 /** A unit's spoken name: for one, and for several. */
 type Unit = readonly [string, string]
 
+/** How large an amount is: thousands, millions, billions (a thousand millions), trillions. */
+export type Scale = 'K' | 'M' | 'B' | 'T'
+
+/**
+ * What is said in the place of a part that is not read: a code block and how many lines it has, a
+ * table and its rows, display maths, an address, an image before its description; and of a task,
+ * whether its box is ticked.
+ */
+export type Cues = { code: string; table: string; row: Unit; formula: string; link: string; image: string; done: string; todo: string }
+
 export type Words = {
   /** A date, from its day, its month's number and its year, after the text `before` it. */
   date: (day: number, month: number, year: string, before: string) => string | undefined
@@ -31,9 +41,17 @@ export type Words = {
   by: string
   /** After a factor: "2 times". */
   times: string
-  /** Units after a number, by how they are written. */
+  /** Units after a number, by how they are written; a microsecond by the micro sign, which speech.ts puts for a Greek mu. */
   units: Readonly<Record<string, Unit>>
   dollar: Unit
+  /** After an amount of money: "$20K", "$1.4M", "$3B", "$2T". */
+  scales: Readonly<Record<Scale, Unit>>
+  /** Between a million or more and what there is of it: "1,4 millones de dólares"; nothing in English. */
+  of: string
+  /** Between an amount and what it is for: "$5/month", "5 dollars per month". */
+  per: string
+  /** What is said for the parts of a reply that are drawn and not read. */
+  cues: Cues
   isPlural: (count: string) => boolean
   /** Whether "the 1990s" is written, so a round number before an s is a decade, not seconds. */
   hasDecades: boolean
@@ -51,6 +69,21 @@ export type Words = {
    * `before` it and `after` it; undefined where the name is better read as it is.
    */
   standIn: (noun: 'file' | 'folder', kind: string, before: string, after: string) => string | undefined
+}
+
+/**
+ * A number as written, cut before its decimals: "1.250,5" as "1.250" and "5". Its last mark begins
+ * them, unless three digits follow it, which are thousands: "1,250", but not "0.003".
+ */
+export function cutAmount(written: string): [whole: string, decimals: string] {
+  const at = written.search(/[.,](?:\d{1,2}|\d{4,})$|(?<=^0)[.,]\d+$/)
+  return at < 0 ? [written, ''] : [written.slice(0, at), written.slice(at + 1)]
+}
+
+/** A number as written, "1,5" or "1.250.000", as its value. */
+function amountOf(written: string): number {
+  const [whole, decimals] = cutAmount(written)
+  return Number(`${whole.replace(/[.,]/g, '')}.${decimals}`)
 }
 
 /** Units that add an s for several, and those in `same` that do not change. */
@@ -98,14 +131,18 @@ const ENGLISH: Words = {
   times: 'times',
   units: {
     ...units({
-      ms: 'millisecond', s: 'second', sec: 'second', min: 'minute', h: 'hour', hr: 'hour',
+      ms: 'millisecond', µs: 'microsecond', s: 'second', sec: 'second', min: 'minute', h: 'hour', hr: 'hour',
       KB: 'kilobyte', kB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte',
       Hz: 'hertz', kHz: 'kilohertz', MHz: 'megahertz', GHz: 'gigahertz', px: 'pixel',
-      km: 'kilometer',
+      km: 'kilometer', mo: 'month', yr: 'year',
     }),
     'km/h': ['kilometer per hour', 'kilometers per hour'], 'm/s': ['meter per second', 'meters per second'],
   },
   dollar: ['dollar', 'dollars'],
+  scales: { K: ['thousand', 'thousand'], M: ['million', 'million'], B: ['billion', 'billion'], T: ['trillion', 'trillion'] },
+  of: '',
+  per: 'per',
+  cues: { code: 'Code', table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
   isPlural: count => count !== '1',
   hasDecades: true,
   short: [
@@ -116,6 +153,12 @@ const ENGLISH: Words = {
     [/\bapprox\.(?=\s)/gi, 'approximately'],
     [/\bet al\./gi, 'and colleagues'],
     [/\bcf\.(?=\s)/gi, 'compare'],
+    // As the law writes them: "Hadley v. Baxendale", "Amendment No. 4", "Sec. 2", "Art. 5".
+    [/(?<=\p{Lu}[\p{L}.&'’]*\s)v\.(?=\s\p{Lu})/gu, 'versus'],
+    [/\bNo\.\s?(?=\d)/g, 'number '],
+    [/\bNos\.\s?(?=\d)/g, 'numbers '],
+    [/\bSec\.\s?(?=\d)/g, 'section '],
+    [/\bArt\.\s?(?=\d)/g, 'article '],
   ],
   arrow: 'to',
   and: 'and',
@@ -147,7 +190,7 @@ const FRENCH: Words = {
   // French also writes bytes as octets: Ko, Mo, Go, To.
   units: {
     ...units({
-      ms: 'milliseconde', s: 'seconde', sec: 'seconde', min: 'minute', h: 'heure', hr: 'heure',
+      ms: 'milliseconde', µs: 'microseconde', s: 'seconde', sec: 'seconde', min: 'minute', h: 'heure', hr: 'heure',
       KB: 'kilo-octet', kB: 'kilo-octet', Ko: 'kilo-octet', MB: 'méga-octet', Mo: 'méga-octet',
       GB: 'giga-octet', Go: 'giga-octet', TB: 'téra-octet', To: 'téra-octet',
       Hz: 'hertz', kHz: 'kilohertz', MHz: 'mégahertz', GHz: 'gigahertz', px: 'pixel',
@@ -156,7 +199,11 @@ const FRENCH: Words = {
     'km/h': ['kilomètre par heure', 'kilomètres par heure'], 'm/s': ['mètre par seconde', 'mètres par seconde'],
   },
   dollar: ['dollar', 'dollars'],
-  isPlural: count => Number(count) >= 2,
+  scales: { K: ['mille', 'mille'], M: ['million', 'millions'], B: ['milliard', 'milliards'], T: ['billion', 'billions'] },
+  of: 'de',
+  per: 'par',
+  cues: { code: 'Code', table: 'Tableau', row: ['ligne', 'lignes'], formula: 'Formule', link: 'lien', image: 'image', done: 'Fait', todo: 'À faire' },
+  isPlural: count => amountOf(count) >= 2,
   hasDecades: false,
   short: [
     [/\be\.g\.,?/gi, 'par exemple'],
@@ -194,7 +241,7 @@ const SPANISH: Words = {
   times: 'veces',
   units: {
     ...units({
-      ms: 'milisegundo', s: 'segundo', sec: 'segundo', min: 'minuto', h: 'hora', hr: 'hora',
+      ms: 'milisegundo', µs: 'microsegundo', s: 'segundo', sec: 'segundo', min: 'minuto', h: 'hora', hr: 'hora',
       KB: 'kilobyte', kB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte',
       Hz: 'hercio', kHz: 'kilohercio', MHz: 'megahercio', GHz: 'gigahercio',
     }),
@@ -202,6 +249,10 @@ const SPANISH: Words = {
     km: ['kilómetro', 'kilómetros'], 'km/h': ['kilómetro por hora', 'kilómetros por hora'], 'm/s': ['metro por segundo', 'metros por segundo'],
   },
   dollar: ['dólar', 'dólares'],
+  scales: { K: ['mil', 'mil'], M: ['millón', 'millones'], B: ['mil millones', 'mil millones'], T: ['billón', 'billones'] },
+  of: 'de',
+  per: 'por',
+  cues: { code: 'Código', table: 'Tabla', row: ['fila', 'filas'], formula: 'Fórmula', link: 'enlace', image: 'imagen', done: 'Hecho', todo: 'Pendiente' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -238,13 +289,17 @@ const ITALIAN: Words = {
   by: 'per',
   times: 'volte',
   units: {
-    ms: ['millisecondo', 'millisecondi'], s: ['secondo', 'secondi'], sec: ['secondo', 'secondi'], min: ['minuto', 'minuti'],
+    ms: ['millisecondo', 'millisecondi'], µs: ['microsecondo', 'microsecondi'], s: ['secondo', 'secondi'], sec: ['secondo', 'secondi'], min: ['minuto', 'minuti'],
     h: ['ora', 'ore'], hr: ['ora', 'ore'],
     KB: ['kilobyte', 'kilobyte'], kB: ['kilobyte', 'kilobyte'], MB: ['megabyte', 'megabyte'], GB: ['gigabyte', 'gigabyte'], TB: ['terabyte', 'terabyte'],
     Hz: ['hertz', 'hertz'], kHz: ['kilohertz', 'kilohertz'], MHz: ['megahertz', 'megahertz'], GHz: ['gigahertz', 'gigahertz'], px: ['pixel', 'pixel'],
     km: ['chilometro', 'chilometri'], 'km/h': ['chilometro orario', 'chilometri orari'], 'm/s': ['metro al secondo', 'metri al secondo'],
   },
   dollar: ['dollaro', 'dollari'],
+  scales: { K: ['mille', 'mila'], M: ['milione', 'milioni'], B: ['miliardo', 'miliardi'], T: ['bilione', 'bilioni'] },
+  of: 'di',
+  per: 'al',
+  cues: { code: 'Codice', table: 'Tabella', row: ['riga', 'righe'], formula: 'Formula', link: 'link', image: 'immagine', done: 'Fatto', todo: 'Da fare' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -283,7 +338,7 @@ const PORTUGUESE: Words = {
   times: 'vezes',
   units: {
     ...units({
-      ms: 'milissegundo', s: 'segundo', sec: 'segundo', min: 'minuto', h: 'hora', hr: 'hora',
+      ms: 'milissegundo', µs: 'microssegundo', s: 'segundo', sec: 'segundo', min: 'minuto', h: 'hora', hr: 'hora',
       KB: 'kilobyte', kB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte',
       Hz: 'hertz', kHz: 'kilohertz', MHz: 'megahertz', GHz: 'gigahertz', px: 'pixel',
       km: 'quilômetro',
@@ -291,6 +346,10 @@ const PORTUGUESE: Words = {
     'km/h': ['quilômetro por hora', 'quilômetros por hora'], 'm/s': ['metro por segundo', 'metros por segundo'],
   },
   dollar: ['dólar', 'dólares'],
+  scales: { K: ['mil', 'mil'], M: ['milhão', 'milhões'], B: ['bilhão', 'bilhões'], T: ['trilhão', 'trilhões'] },
+  of: 'de',
+  per: 'por',
+  cues: { code: 'Código', table: 'Tabela', row: ['linha', 'linhas'], formula: 'Fórmula', link: 'link', image: 'imagem', done: 'Feito', todo: 'A fazer' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -348,13 +407,17 @@ const GERMAN: Words = {
   by: 'mal',
   times: 'mal',
   units: {
-    ms: ['Millisekunde', 'Millisekunden'], s: ['Sekunde', 'Sekunden'], sec: ['Sekunde', 'Sekunden'], min: ['Minute', 'Minuten'],
+    ms: ['Millisekunde', 'Millisekunden'], µs: ['Mikrosekunde', 'Mikrosekunden'], s: ['Sekunde', 'Sekunden'], sec: ['Sekunde', 'Sekunden'], min: ['Minute', 'Minuten'],
     h: ['Stunde', 'Stunden'], hr: ['Stunde', 'Stunden'],
     KB: ['Kilobyte', 'Kilobyte'], kB: ['Kilobyte', 'Kilobyte'], MB: ['Megabyte', 'Megabyte'], GB: ['Gigabyte', 'Gigabyte'], TB: ['Terabyte', 'Terabyte'],
     Hz: ['Hertz', 'Hertz'], kHz: ['Kilohertz', 'Kilohertz'], MHz: ['Megahertz', 'Megahertz'], GHz: ['Gigahertz', 'Gigahertz'], px: ['Pixel', 'Pixel'],
     km: ['Kilometer', 'Kilometer'], 'km/h': ['Kilometer pro Stunde', 'Kilometer pro Stunde'], 'm/s': ['Meter pro Sekunde', 'Meter pro Sekunde'],
   },
   dollar: ['Dollar', 'Dollar'],
+  scales: { K: ['tausend', 'tausend'], M: ['Million', 'Millionen'], B: ['Milliarde', 'Milliarden'], T: ['Billion', 'Billionen'] },
+  of: '',
+  per: 'pro',
+  cues: { code: 'Code', table: 'Tabelle', row: ['Zeile', 'Zeilen'], formula: 'Formel', link: 'Link', image: 'Bild', done: 'Erledigt', todo: 'Offen' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -398,13 +461,17 @@ const DUTCH: Words = {
   by: 'bij',
   times: 'keer',
   units: {
-    ms: ['milliseconde', 'milliseconden'], s: ['seconde', 'seconden'], sec: ['seconde', 'seconden'], min: ['minuut', 'minuten'],
+    ms: ['milliseconde', 'milliseconden'], µs: ['microseconde', 'microseconden'], s: ['seconde', 'seconden'], sec: ['seconde', 'seconden'], min: ['minuut', 'minuten'],
     h: ['uur', 'uur'], hr: ['uur', 'uur'],
     KB: ['kilobyte', 'kilobyte'], kB: ['kilobyte', 'kilobyte'], MB: ['megabyte', 'megabyte'], GB: ['gigabyte', 'gigabyte'], TB: ['terabyte', 'terabyte'],
     Hz: ['hertz', 'hertz'], kHz: ['kilohertz', 'kilohertz'], MHz: ['megahertz', 'megahertz'], GHz: ['gigahertz', 'gigahertz'], px: ['pixel', 'pixels'],
     km: ['kilometer', 'kilometer'], 'km/h': ['kilometer per uur', 'kilometer per uur'], 'm/s': ['meter per seconde', 'meter per seconde'],
   },
   dollar: ['dollar', 'dollar'],
+  scales: { K: ['duizend', 'duizend'], M: ['miljoen', 'miljoen'], B: ['miljard', 'miljard'], T: ['biljoen', 'biljoen'] },
+  of: '',
+  per: 'per',
+  cues: { code: 'Code', table: 'Tabel', row: ['rij', 'rijen'], formula: 'Formule', link: 'link', image: 'afbeelding', done: 'Klaar', todo: 'Te doen' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [

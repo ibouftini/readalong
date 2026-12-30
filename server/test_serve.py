@@ -32,7 +32,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SERVE = HERE / 'serve.py'
-CHIME = HERE.parent / 'assets' / 'chime.wav'
+CHIMES = HERE.parent / 'assets' / 'chimes'
 
 
 def free_port() -> int:
@@ -82,7 +82,7 @@ class ServiceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.data = Path(tempfile.mkdtemp(prefix='readalong-test-'))
-        shutil.copyfile(CHIME, cls.data / 'chime.wav')
+        shutil.copytree(CHIMES, cls.data / 'chimes')
         cls.port = free_port()
         cls.url = f'http://127.0.0.1:{cls.port}'
         # The microphone records while this file exists.
@@ -146,8 +146,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual((status, said['code']), (401, 'token'))
 
     def test_a_web_page_is_refused(self) -> None:
-        status, _ = self.ask('/v1/claim', {'owner': 'x'}, {'Origin': 'https://example.com'})
-        self.assertEqual(status, 403)
+        # "null" is what a page in a frame shut off from its site gives.
+        for origin in ('https://example.com', 'null', 'https://127.0.0.1.example.com', 'http://localhost@example.com'):
+            self.assertEqual(self.ask('/v1/claim', {'owner': 'x'}, {'Origin': origin})[0], 403, origin)
+        for origin in ('http://localhost:3000', 'http://127.0.0.1', 'http://[::1]:8000'):
+            self.assertEqual(self.ask('/v1/claim', {'owner': 'x', 'yields': True}, {'Origin': origin})[0], 200, origin)
         status, _ = self.ask('/v1/claim', {'owner': 'x'}, {'Host': 'example.com'})
         self.assertEqual(status, 403)
 
@@ -198,7 +201,7 @@ class ServiceTest(unittest.TestCase):
         _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'first'})
         self.assertFalse(self.ask('/v1/claim', {'owner': 'auto', 'yields': True})[1]['granted'])
         # The chime of the answer that gave way sounds over the reading, which plays on.
-        _, chime = self.ask('/v1/play', {'sound': 'chime', 'owner': 'auto', 'overlay': True})
+        _, chime = self.ask('/v1/play', {'sound': 'rise', 'owner': 'auto', 'overlay': True})
         self.assertEqual(chime['state'], 'playing')
         self.assertTrue(self.ask('/v1/claim', {'owner': 'press', 'yields': False})[1]['granted'])
         self.assertEqual(self.wait(play['play'], 'first'), 'taken')
@@ -206,6 +209,29 @@ class ServiceTest(unittest.TestCase):
         # With nothing heard, an answer read automatically may be.
         self.assertTrue(self.ask('/v1/claim', {'owner': 'later', 'yields': True})[1]['granted'])
         self.ask('/v1/release', {'owner': 'later'})
+
+    def test_each_chime_plays_to_its_end_and_no_other_name_does(self) -> None:
+        for name in ('rise', 'ripple', 'chord'):
+            _, play = self.ask('/v1/play', {'sound': name, 'owner': f'pick-{name}', 'overlay': True})
+            self.assertEqual(self.wait(play['play'], f'pick-{name}'), 'done')
+        # A session still open on 0.2.3 asks for its one chime by this name.
+        self.assertEqual(self.ask('/v1/play', {'sound': 'chime', 'owner': 'former', 'overlay': True})[1]['state'], 'playing')
+        for name in ('off', '', '../token', 'rise.wav'):
+            status, said = self.ask('/v1/play', {'sound': name, 'owner': 'pick', 'overlay': True})
+            self.assertEqual((status, said['code']), (404, 'unknown-sound'), name)
+
+    def test_a_chime_picked_replaces_the_last_one_picked_and_nothing_else(self) -> None:
+        _, made = self.ask('/v1/clips', {'input': 'Read on.', 'voice': 'x', 'speed': 1, 'upstream': self.upstream_url})
+        self.ask('/v1/claim', {'owner': 'reader', 'yields': False})
+        _, reading = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'reader'})
+        _, other = self.ask('/v1/play', {'sound': 'chord', 'owner': 'another-answer', 'overlay': True})
+        _, first = self.ask('/v1/play', {'sound': 'chord', 'owner': 'chime-pick', 'overlay': True})
+        _, second = self.ask('/v1/play', {'sound': 'rise', 'owner': 'chime-pick', 'overlay': True})
+        self.assertEqual(self.wait(first['play'], 'chime-pick'), 'stopped')
+        self.assertEqual(self.wait(second['play'], 'chime-pick'), 'done')
+        self.assertEqual(self.wait(other['play'], 'another-answer'), 'done')
+        self.assertIn(self.wait(reading['play'], 'reader'), ('playing', 'done'))
+        self.ask('/v1/release', {'owner': 'reader'})
 
     def test_a_reading_between_sentences_is_still_heard(self) -> None:
         self.ask('/v1/claim', {'owner': 'reader', 'yields': False})
@@ -482,6 +508,49 @@ class ProbeTest(unittest.TestCase):
                 done.set()
 
 
+    def test_this_computer_is_asked_directly_whatever_the_proxy(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import install
+            import serve
+        finally:
+            sys.path.pop(0)
+
+        class Voice(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.reply(200)
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers['Content-Length']))
+                self.reply(200)
+
+            def reply(self, status: int) -> None:
+                said = json.dumps({'service': 'readalong'}).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(said)))
+                self.end_headers()
+                self.wfile.write(said)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        class Proxy(Voice):
+            def reply(self, status: int) -> None:
+                super().reply(403)
+
+        servers = [ThreadingHTTPServer(('127.0.0.1', 0), kind) for kind in (Voice, Proxy)]
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        voice, proxy = (server.server_address[1] for server in servers)
+        without = {name: '' for name in ('NO_PROXY', 'no_proxy')}
+        with unittest.mock.patch.dict(os.environ, {**without, 'http_proxy': f'http://127.0.0.1:{proxy}', 'HTTP_PROXY': f'http://127.0.0.1:{proxy}'}):
+            self.assertEqual(serve.probe(f'http://127.0.0.1:{voice}'), (200, {'service': 'readalong'}))
+            self.assertEqual(serve.probe(f'http://localhost:{voice}'), (200, {'service': 'readalong'}))
+            self.assertEqual(install.call(voice, 'token', '/v1/clips', {}), {'service': 'readalong'})
+
+
 class InstallLockTest(unittest.TestCase):
     def setUp(self) -> None:
         sys.path.insert(0, str(HERE))
@@ -534,6 +603,128 @@ class PlayerTest(unittest.TestCase):
         else:
             self.assertEqual(names[:4], ['pw-play', 'paplay', 'aplay', 'ffplay'])
         self.assertIsNone(serve.player_command('no-such-player', Path('x.wav'), 1))
+
+    @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', "this system's own player is always there")
+    def test_a_player_that_fails_gives_its_own_reason_every_time(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        voice = serve.Voice()
+        has_aplay_alone = lambda name: '/usr/bin/aplay' if name == 'aplay' else None
+        with (
+            unittest.mock.patch.object(serve, 'player_names', return_value=['pw-play', 'aplay']),
+            unittest.mock.patch.object(serve.shutil, 'which', side_effect=has_aplay_alone),
+        ):
+            self.assertEqual(voice._candidates('auto'), ['pw-play', 'aplay'])
+            # The only player here has just failed: it is asked again, rather than said not to be there.
+            voice.broken['aplay'] = time.monotonic()
+            self.assertEqual(voice._candidates('auto'), ['pw-play', 'aplay'])
+
+
+@unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'these systems always have a player and a sound output')
+class SoundTest(unittest.TestCase):
+    """Whether a computer can be heard, told before 400 MB are downloaded to it."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        self.serve = serve
+
+    def why(self, players: list[str], has_output: bool = True, is_wsl: bool = False) -> str:
+        with (
+            unittest.mock.patch.dict(os.environ, {'READALONG_PLAYER': ''}),
+            unittest.mock.patch.object(self.serve.shutil, 'which', side_effect=lambda name: name if name in players else None),
+            unittest.mock.patch.object(self.serve, 'has_sound_output', return_value=has_output),
+            unittest.mock.patch.object(self.serve, 'is_wsl', return_value=is_wsl),
+        ):
+            return self.serve.why_silent()
+
+    def test_a_player_and_an_output_are_heard(self) -> None:
+        self.assertEqual(self.why(['aplay']), '')
+        # Under WSL, Windows itself plays the sound, whatever Linux has.
+        self.assertEqual(self.why(['powershell.exe'], has_output=False, is_wsl=True), '')
+        # A container on Windows has WSL's kernel, but not Windows' programs.
+        self.assertIn('no sound output', self.why(['aplay'], has_output=False, is_wsl=True))
+
+    def test_no_player_or_no_output_says_which(self) -> None:
+        self.assertIn('no audio player was found; install', self.why([]))
+        self.assertIn('no sound output', self.why(['aplay'], has_output=False))
+
+    @unittest.skipIf(os.name == 'nt', 'asked on Linux only')
+    def test_a_sound_server_is_an_output(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        with (
+            unittest.mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': str(folder), 'PULSE_SERVER': '', 'PIPEWIRE_REMOTE': ''}),
+            unittest.mock.patch.object(self.serve.os, 'getuid', return_value=2**31 - 2),
+            unittest.mock.patch.object(self.serve.Path, 'glob', return_value=iter(())),
+        ):
+            if not os.path.exists('/run/pulse/native'):
+                self.assertFalse(self.serve.has_sound_output())
+            (folder / 'pipewire-0').touch()
+            self.assertTrue(self.serve.has_sound_output())
+            (folder / 'pipewire-0').unlink()
+            for name, socket in (('PULSE_RUNTIME_PATH', 'native'), ('PIPEWIRE_RUNTIME_DIR', 'pipewire-0')):
+                elsewhere = folder / name
+                elsewhere.mkdir()
+                (elsewhere / socket).touch()
+                with unittest.mock.patch.dict(os.environ, {name: str(elsewhere)}):
+                    self.assertTrue(self.serve.has_sound_output(), name)
+
+    @unittest.skipIf(os.name == 'nt', 'Linux names a folder by the user number')
+    def test_a_session_that_does_not_name_its_folder_has_the_users(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {'XDG_RUNTIME_DIR': ''}):
+            self.assertEqual(self.serve.runtime_dir(), f'/run/user/{os.getuid()}')
+
+
+class PrivacyTest(unittest.TestCase):
+    def test_the_engine_is_told_to_send_nothing_and_what_it_kept_is_removed(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        data = Path(tempfile.mkdtemp(prefix='readalong-privacy-'))
+        self.addCleanup(shutil.rmtree, data, True)
+        kept = data / '.cache' / 'Microsoft'
+        kept.mkdir(parents=True)
+        (kept / 'deviceid').write_text('a device id')
+        self.addCleanup(os.chdir, os.getcwd())
+        with unittest.mock.patch.dict(os.environ), socket.create_server(('127.0.0.1', 0)) as taken:
+            os.environ.pop('ORT_DISABLE_TELEMETRY', None)
+            # The port is taken, so it stops there, before the engine is loaded.
+            args = unittest.mock.Mock(data=data, port=taken.getsockname()[1])
+            self.assertEqual(serve.run(args), serve.EXIT_PORT_TAKEN)
+            self.assertEqual(os.environ.get('ORT_DISABLE_TELEMETRY'), '1')
+        if os.name != 'nt':
+            self.assertFalse(kept.exists())
+
+
+class EspeakDataTest(unittest.TestCase):
+    def test_a_folder_named_with_an_accent_is_given_from_where_the_service_runs(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+        api = type('EspeakAPI', (), {'_data_path_argument': staticmethod(lambda path, *_: str(path).encode())})
+        modules = {name: unittest.mock.Mock(EspeakAPI=api) for name in ('phonemizer', 'phonemizer.backend', 'phonemizer.backend.espeak', 'phonemizer.backend.espeak.api')}
+        home = Path(tempfile.mkdtemp()).resolve() / 'Lucía Gómez' / 'readalong'
+        self.addCleanup(shutil.rmtree, home.parent.parent, True)
+        data = home / 'site-packages' / 'espeak-ng-data'
+        data.mkdir(parents=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(home)
+        with unittest.mock.patch.dict(sys.modules, modules):
+            serve.lend_espeak_its_data()
+        self.assertEqual(api._data_path_argument(data, (1, 52)), os.path.join('site-packages', 'espeak-ng-data').encode())
+        # A path any program can read is given as it is.
+        self.assertEqual(api._data_path_argument('/plain/espeak-ng-data', (1, 52)), b'/plain/espeak-ng-data')
 
 
 
@@ -592,6 +783,150 @@ class InstallerTest(unittest.TestCase):
             os.environ['READALONG_HOME'] = str(self.tmp / 'elsewhere')
             self.assertEqual(self.install.default_home(), self.tmp / 'elsewhere')
 
+    def test_an_update_brings_the_chimes_and_removes_the_one_there_was(self) -> None:
+        home = self.tmp / 'voice'
+        home.mkdir()
+        (home / 'chime.wav').write_bytes(b'the former chime')
+        self.install.copy_files(home, self.install.CODE)
+        self.assertFalse((home / 'chime.wav').exists())
+        self.assertEqual(sorted(path.name for path in (home / 'chimes').iterdir()), ['chord.wav', 'ripple.wav', 'rise.wav'])
+
+    def test_a_download_whose_connection_closes_early_goes_on_from_there(self) -> None:
+        model = os.urandom(5 << 18)
+        asked: list[str] = []
+
+        class Site(BaseHTTPRequestHandler):
+            """Sends a third of the file each time, then closes, as a line that drops does."""
+
+            def do_GET(self) -> None:
+                wanted = self.headers.get('Range', 'bytes=0-')
+                asked.append(wanted)
+                start = int(wanted.removeprefix('bytes=').rstrip('-'))
+                self.send_response(206 if start else 200)
+                self.send_header('Content-Length', str(len(model) - start))
+                self.end_headers()
+                self.wfile.write(model[start : start + len(model) // 3 + 1])
+                self.close_connection = True
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        site = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        with (
+            unittest.mock.patch.object(self.install, 'MODEL_SHA256', hashlib.sha256(model).hexdigest()),
+            unittest.mock.patch.object(self.install, 'MODEL_BYTES', len(model)),
+            unittest.mock.patch.object(self.install.time, 'sleep'),
+            unittest.mock.patch.dict(os.environ, {'READALONG_MODEL_URL': f'http://127.0.0.1:{site.server_address[1]}/model'}),
+        ):
+            self.install.get_model(self.tmp, self.install.Out(is_json=True))
+        self.assertEqual((self.tmp / self.install.MODEL_FILE).read_bytes(), model)
+        third = len(model) // 3 + 1
+        self.assertEqual(asked, ['bytes=0-', f'bytes={third}-', f'bytes={2 * third}-'])
+
+    def test_a_download_that_never_comes_right_stops(self) -> None:
+        """Whatever a server does wrong, the install gives up rather than fetch 325 MB again and again."""
+        model = os.urandom(3 << 18)
+        wrong = os.urandom(len(model))
+
+        def answer(site: BaseHTTPRequestHandler, status: int, body: bytes, headers: dict[str, str]) -> None:
+            site.send_response(status)
+            for name, value in headers.items():
+                site.send_header(name, value)
+            site.end_headers()
+            site.wfile.write(body)
+            site.close_connection = True
+
+        def another_file_on_a_line_that_drops(site: BaseHTTPRequestHandler, start: int) -> None:
+            end = len(wrong) if start else len(wrong) // 2
+            answer(site, 206 if start else 200, wrong[start:end], {'Content-Length': str(len(wrong) - start)})
+
+        def no_ranges(site: BaseHTTPRequestHandler, start: int) -> None:
+            answer(site, 416, b'', {}) if start else answer(site, 200, model[: 1 << 18], {'Content-Length': str(len(model))})
+
+        def less_than_asked(site: BaseHTTPRequestHandler, start: int) -> None:
+            part = model[start : start + 1000]
+            answer(site, 206 if start else 200, part, {'Content-Length': str(len(part))})
+
+        def chunks_cut_short(site: BaseHTTPRequestHandler, start: int) -> None:
+            answer(site, 200, b'fffff\r\n' + model[:1000], {'Transfer-Encoding': 'chunked'})
+
+        def no_length(site: BaseHTTPRequestHandler, start: int) -> None:
+            answer(site, 200, model[:1000], {})
+
+        for misbehave in (another_file_on_a_line_that_drops, no_ranges, less_than_asked, chunks_cut_short, no_length):
+            asked: list[int] = []
+
+            class Site(BaseHTTPRequestHandler):
+                protocol_version = 'HTTP/1.1'
+
+                def do_GET(self) -> None:
+                    asked.append(int(self.headers.get('Range', 'bytes=0-').removeprefix('bytes=').rstrip('-')))
+                    if len(asked) > 20:
+                        return self.send_error(500)
+                    misbehave(self, asked[-1])
+
+                def log_message(self, format: str, *args: object) -> None:
+                    pass
+
+            site = ThreadingHTTPServer(('127.0.0.1', 0), Site)
+            threading.Thread(target=site.serve_forever, daemon=True).start()
+            home = self.tmp / misbehave.__name__
+            home.mkdir()
+            with (
+                self.subTest(misbehave.__name__),
+                unittest.mock.patch.object(self.install, 'MODEL_SHA256', hashlib.sha256(model).hexdigest()),
+                unittest.mock.patch.object(self.install, 'MODEL_BYTES', len(model)),
+                unittest.mock.patch.object(self.install.time, 'sleep'),
+                unittest.mock.patch.dict(os.environ, {'READALONG_MODEL_URL': f'http://127.0.0.1:{site.server_address[1]}/model'}),
+            ):
+                with self.assertRaises(self.install.Stop) as stopped:
+                    self.install.get_model(home, self.install.Out(is_json=True))
+                self.assertLessEqual(len(asked), 8)
+                # Going on from what arrived is said only when something is there to go on from.
+                kept = (home / f'{self.install.MODEL_FILE}.part').exists()
+                self.assertEqual('goes on from' in str(stopped.exception), kept)
+            site.shutdown()
+            site.server_close()
+
+    def test_a_computer_that_cannot_be_heard_stops_the_install_before_it_downloads(self) -> None:
+        silent = unittest.mock.Mock(returncode=1, stderr='this computer has no sound output')
+        with unittest.mock.patch.object(self.install, 'run_quiet', return_value=silent):
+            with self.assertRaisesRegex(self.install.Stop, 'no sound output.*--no-sound'):
+                self.install.check_sound(False, self.install.Out(is_json=False))
+            # The plugin has a button to go on, which it shows by this code.
+            out = self.install.Out(is_json=True)
+            with self.assertRaises(self.install.Stop) as stopped:
+                self.install.check_sound(False, out)
+            self.assertEqual((str(stopped.exception), stopped.exception.code), ('this computer has no sound output', 'silent'))
+            # Asked for all the same, it goes on, and says so.
+            self.install.check_sound(True, out)
+            self.assertEqual(out.warnings, 1)
+        with unittest.mock.patch.object(self.install, 'run_quiet', return_value=unittest.mock.Mock(returncode=0, stderr='')):
+            self.install.check_sound(False, out)
+
+    def test_a_release_with_the_same_packages_needs_no_uv(self) -> None:
+        home = self.tmp / 'voice'
+        (home / 'server').mkdir(parents=True)
+        for src, dst in self.install.PACKAGES:
+            text = (self.install.ROOT / src).read_bytes()
+            (home / dst).write_bytes(text.replace(f'version = "{self.install.service_version()}"'.encode(), b'version = "0.2.3"'))
+        names = [dst for _, dst in self.install.PACKAGES]
+        wanted = self.install.packages_stamp(self.install.ROOT, [src for src, _ in self.install.PACKAGES])
+        # As 0.2.3 wrote it, readalong's own version counted.
+        former = self.install.packages_stamp(home, names, with_version=True)
+        self.assertNotEqual(former, wanted)
+        self.assertEqual(self.install.packages_held(home, {'packages': former}), wanted)
+        self.assertEqual(self.install.packages_held(home, {'packages': wanted}), wanted)
+        # An update cut short after it copied the files: its stamp is of other packages.
+        self.assertEqual(self.install.packages_held(home, {'packages': 'another'}), '')
+        # Other packages are other packages.
+        with open(home / 'server' / 'uv.lock', 'a') as lock:
+            lock.write('another')
+        self.assertNotEqual(self.install.packages_held(home, {}), wanted)
+
     def test_an_earlier_install_gives_its_model_and_goes_with_an_uninstall(self) -> None:
         (self.former / 'server').mkdir(parents=True)
         (self.former / 'server' / 'serve.py').write_text('')
@@ -617,7 +952,7 @@ class UninstalledTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.data = self.root / 'plugins' / 'data' / 'readalong-readalong'
         self.data.mkdir(parents=True)
-        shutil.copyfile(CHIME, self.data / 'chime.wav')
+        shutil.copytree(CHIMES, self.data / 'chimes')
         (self.data / 'ready.json').write_text('{}')
         self.list_plugins({'readalong@readalong': [{'scope': 'user'}], 'other@market': [{'scope': 'user'}]})
         self.port = free_port()
@@ -663,7 +998,7 @@ class UninstalledTest(unittest.TestCase):
 
     def test_a_removal_that_left_part_of_the_folder_is_finished(self) -> None:
         # As Claude Code leaves it where a file was in use: the plugin off its list, some of the folder gone.
-        (self.data / 'chime.wav').unlink()
+        (self.data / 'chimes' / 'chord.wav').unlink()
         self.list_plugins({})
         self.assertTrue(self.within(20, lambda: not self.is_up()), 'the voice runs on')
         is_gone = self.within(40, lambda: not self.data.exists())
@@ -682,7 +1017,7 @@ class SessionsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.data = Path(tempfile.mkdtemp(prefix='readalong-test-'))
         self.addCleanup(shutil.rmtree, self.data, True)
-        shutil.copyfile(CHIME, self.data / 'chime.wav')
+        shutil.copytree(CHIMES, self.data / 'chimes')
         self.port = free_port()
         self.env = {**os.environ, 'READALONG_PLAYER': 'null', 'READALONG_SESSION_GRACE_S': '2', 'READALONG_MIC': f'file:{self.data / "mic-on"}'}
         self.env.pop('READALONG_TOKEN', None)
@@ -737,7 +1072,7 @@ class LifecycleTest(unittest.TestCase):
     def setUp(self) -> None:
         self.data = Path(tempfile.mkdtemp(prefix='readalong-test-'))
         self.addCleanup(shutil.rmtree, self.data, True)
-        shutil.copyfile(CHIME, self.data / 'chime.wav')
+        shutil.copytree(CHIMES, self.data / 'chimes')
         self.port = free_port()
         self.env = {**os.environ, 'READALONG_PLAYER': 'null', 'READALONG_MIC': f'file:{self.data / "mic-on"}'}
         self.env.pop('READALONG_TOKEN', None)

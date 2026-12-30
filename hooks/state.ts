@@ -52,6 +52,17 @@ export function voiceName(id: string): string {
   return VOICES.find(v => v.id === id)?.name ?? VOICE_NAMES[id] ?? id
 }
 
+/**
+ * What sounds before an answer is read automatically: `rise`, two quick notes going up; `ripple`, a
+ * short run of notes; `chord`, one low chord; or nothing. The service holds each by the same name.
+ */
+export const CHIMES = ['rise', 'ripple', 'chord', 'off'] as const
+export type Chime = (typeof CHIMES)[number]
+
+export function isChime(value: unknown): value is Chime {
+  return (CHIMES as readonly unknown[]).includes(value)
+}
+
 /** What the highlight follows: the sentence being read, or each word as it is said. */
 export const FOLLOWS = ['sentence', 'word'] as const
 export type Follow = (typeof FOLLOWS)[number]
@@ -121,9 +132,15 @@ export type Settings = {
   unread: Unread
   player: (typeof PLAYERS)[number]
   autoRead: boolean
-  chime: boolean
+  chime: Chime
+  /** Whether the chime was on in `/config` up to 0.2.3, when it was one sound, on or off (`chimePick` in settings.tsx). */
+  wasChimeOn: boolean
   /** Whether a program starting to record from a microphone pauses the reading. */
   micPause: boolean
+  /** Whether what is drawn and not read is said to be there: "code, 3 lines". */
+  cues: boolean
+  /** Whether a player's letter sent alone from the prompt works the player, rather than going to Claude. */
+  letters: boolean
 }
 
 /** The speeds the player offers, with the configured one added when it is not among them. */
@@ -167,8 +184,11 @@ export function settingsFrom(options: PluginOptions): Settings {
     unread: pick('unread', UNREADS, 'dim'),
     player: pick('player', PLAYERS, 'auto'),
     autoRead: bool('autoRead', false),
-    chime: bool('chime', true),
+    chime: pick('chimeSound', CHIMES, 'rise'),
+    wasChimeOn: bool('chime', true),
     micPause: bool('micPause', true),
+    cues: bool('cues', true),
+    letters: bool('letters', true),
   }
 }
 

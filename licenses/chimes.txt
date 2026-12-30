@@ -1,0 +1,18 @@
+The chimes
+==========
+
+assets/chimes holds the sounds readalong plays before an answer it reads automatically. All three
+were changed: trimmed of silence, faded at the end, set to one level, and saved as 16-bit WAV.
+
+  rise.wav      "up" from decent_notification_sounds, by stwime
+                https://github.com/stwime/decent_notification_sounds (sounds/up.ogg)
+                CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
+
+  ripple.wav    "Tethys", a notification sound of Android
+  chord.wav     "Ceres", a notification sound of Android
+                Copyright The Android Open Source Project
+                https://android.googlesource.com/platform/frameworks/base
+                (data/sounds/notifications/material/ogg/Tethys.ogg and Ceres.ogg)
+                Licensed under the Apache License, Version 2.0: its text is in kokoro.txt, in this folder.
+                Its notice: "This product includes software developed as part of The Android Open
+                Source Project (http://source.android.com)."

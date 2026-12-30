@@ -32,7 +32,7 @@ import type { Spoken } from './language'
 import { call, ensureUp, isOwnServer, place } from './service'
 import type { Answer, Problem } from './service'
 import { voiceFor } from './state'
-import type { Settings } from './state'
+import type { Chime, Settings } from './state'
 
 type $ = EngineInterface
 
@@ -89,8 +89,8 @@ type Run = {
   server?: Promise<Problem | null>
   /** Whether this reading holds the voice: from its claim until a pause, its end, or another session's taking it. */
   isClaimed: boolean
-  /** The soft chime played once before the first sentence, while that sentence is made. */
-  hasChime: boolean
+  /** The chime played once before the first sentence, while that sentence is made; off when there is none, or once it has played. */
+  chime: Chime
   /**
    * Whether an answer read automatically is still finding out if it reads: the voice starting,
    * then whether another session's reading is heard. Nothing plays meanwhile.
@@ -101,6 +101,19 @@ type Run = {
 }
 
 let run: Run | null = null
+
+/**
+ * Where readings ended before their last sentence, by the mark of their reply: stopped, or by a
+ * message sent. Each with how many sentences the reply had, as two replies may open alike.
+ */
+const places = new Map<string, { index: number; count: number }>()
+const PLACES_KEPT = 50
+
+/** The sentence to read a reply on from, by its index: the one its last reading ended in, or 0. */
+export function placeOf(mark: string, count: number): number {
+  const place = places.get(mark)
+  return place?.count === count ? place.index : 0
+}
 /** Whether following words has been said to fall back to sentences, once per load. */
 let isUntimedSaid = false
 
@@ -115,12 +128,14 @@ export function sentenceNow(): Line | undefined {
 }
 
 /**
- * Starts reading a reply from its first sentence at `speed`, its English sentences in `voice`,
- * stopping whatever was being read; with `chime`, a soft chime plays first.
+ * Starts reading a reply at `speed`, its English sentences in `voice`, stopping whatever was
+ * being read: from its first sentence, or from the one at index `from`; with a `chime`, it plays
+ * first.
  *
- * With `yields`, as for an answer read automatically, it reads only when no other session is
- * being heard: otherwise it plays the chime alone, if it has one, so the listener knows another
- * answer is ready without losing the one being read, and reads nothing.
+ * With `yields`, as for an answer read automatically, it reads only when nothing else is being
+ * heard, in this session or another: otherwise it plays the chime alone, if it has one, so the
+ * listener knows another answer is ready without losing the one being read, and reads nothing.
+ * The answer itself, played before it was all written, is read on to its end.
  *
  * The reading is this session's from the moment it is asked for, the voice starting included:
  * a stop, a message sent, or a newer reading ends it there, and nothing of it is heard after.
@@ -133,8 +148,15 @@ export async function start(
   speech: readonly Line[],
   speed: number,
   voice: string,
-  options: { chime?: boolean; yields?: boolean } = {},
+  options: { chime?: Chime; yields?: boolean; from?: number } = {},
 ) {
+  const early = options.yields === true && run !== null && run.mark === mark && isUnderWay(run) ? run : null
+  if (early !== null && early.speech.length === speech.length && early.speech[speech.length - 1]?.speech === speech[speech.length - 1]?.speech) return
+  if (options.yields === true && run !== null && isUnderWay(run) && early === null) {
+    if (options.chime !== undefined && options.chime !== 'off') void chimeOver($, s, options.chime, crypto.randomUUID()).catch(() => undefined)
+    $.ui.toast('Another answer is ready: play it when this one ends')
+    return
+  }
   if (speech.length === 0) {
     if (run !== null) await close($, run)
     return
@@ -142,13 +164,13 @@ export async function start(
   const r: Run = {
     owner: crypto.randomUUID(),
     isClaimed: false,
-    hasChime: options.chime === true,
+    chime: early === null ? (options.chime ?? 'off') : 'off',
     isDeciding: options.yields === true,
     s,
     id,
     mark,
     speech,
-    index: 0,
+    index: Math.min(early?.index ?? options.from ?? 0, speech.length - 1),
     phase: 'loading',
     word: null,
     isTimed: false,
@@ -170,6 +192,11 @@ export async function start(
   if (r.isDeciding && !(await decide($, r))) return
   await publish($, r)
   void loop($, r)
+}
+
+/** Whether a reading is being listened to: asked for or already heard, and not paused. */
+function isUnderWay(r: Run): boolean {
+  return r.id !== HELLO && !r.isClosed && !r.isDeciding && !isPaused(r)
 }
 
 /**
@@ -202,7 +229,10 @@ async function decide($: $, r: Run): Promise<boolean> {
       // Another session's reading is heard: only the chime says this answer is ready. A
       // microphone recording hears no chime either. A claim that could not be asked reads
       // nothing: read anyway, it would take the voice from a reading being heard.
-      if (claimed.ok && r.hasChime && claimed.data.reason !== 'mic') void chimeOver($, r.s)
+      if (claimed.ok && claimed.data.reason !== 'mic') {
+        if (r.chime !== 'off') void chimeOver($, r.s, r.chime, r.owner).catch(() => undefined)
+        $.ui.toast('This answer is ready, and not read: another session is being read aloud')
+      }
       await close($, r)
       return false
     }
@@ -231,7 +261,7 @@ export async function toggle($: $) {
   } else {
     r.phase = 'paused'
     // A reading paused is picked up again by the listener: no chime announces it then.
-    r.hasChime = false
+    r.chime = 'off'
     await letGo($, r)
   }
   await publish($, r)
@@ -242,8 +272,8 @@ export async function step($: $, delta: number) {
   const r = run
   if (r === null) return
   const index = Math.max(0, r.index + delta)
-  if (index >= r.speech.length) return close($, r)
   r.index = index
+  if (index >= r.speech.length) return close($, r)
   r.token += 1
   r.word = null
   await hush($, r)
@@ -336,14 +366,15 @@ async function loop($: $, r: Run) {
   try {
     if (!(await ready($, r))) return
     if (r.isClosed || isPaused(r)) return
-    if (r.hasChime) {
+    if (r.chime !== 'off') {
       // The chime sounds while the first sentence is made, so it costs no time; one that cannot
       // play is skipped, and a pause, step or stop during it ends it as it ends a sentence.
-      r.hasChime = false
+      const sound = r.chime
+      r.chime = 'off'
       if (!r.isClaimed && !(await claim($, r))) return
       const token = r.token
       void clip($, r, r.index, r.speed, r.voice)
-      const chimed = await playing($, r, token, await call($, '/v1/play', { sound: 'chime', owner: r.owner, player: r.s.player }))
+      const chimed = await playing($, r, token, await call($, '/v1/play', { sound, owner: r.owner, player: r.s.player }))
       if (chimed === 'taken') return void (await yieldTo($, r))
       if (chimed === 'mic') return void (await giveWay($, r))
     }
@@ -560,7 +591,7 @@ async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
     return { error: 'the voice model is not installed', problem: { code: 'no-model', error: 'the voice model is not installed' } }
   }
   if (made.code === 'upstream-down' && (r.s.startCommand === 'auto' || r.s.startCommand === 'none')) {
-    return { error: `${made.error}; start it, or set a start command in /config` }
+    return { error: `${made.error}; start it, or set a start command in readalong's settings` }
   }
   return { error: made.error }
 }
@@ -582,14 +613,29 @@ async function reach($: $, r: Run, token: number, word: number) {
   if (((await read($, followState)) ?? r.s.follow) === 'word') await publish($, r)
 }
 
-/** Plays the chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
-async function chimeOver($: $, s: Settings) {
-  await call($, '/v1/play', { sound: 'chime', owner: crypto.randomUUID(), overlay: true, player: s.player })
+/** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
+async function chimeOver($: $, s: Settings, sound: Chime, owner: string) {
+  await call($, '/v1/play', { sound, owner, overlay: true, player: s.player })
+}
+
+/** How many chimes have been picked, so one still waiting for the voice to start gives way to a later pick. */
+let chimesPicked = 0
+
+/**
+ * Has a chime just picked heard, starting the voice if it is not up, over a reading that goes on.
+ * All picks are one owner's, whose last chime the service ends as the next begins. Where there is
+ * no voice to play it, the pick is kept all the same, in silence.
+ */
+export async function hearChime($: $, s: Settings, sound: Chime) {
+  const pick = (chimesPicked += 1)
+  if (sound === 'off') return
+  const problem = await ensureUp($, s)
+  if (problem === null && pick === chimesPicked) await chimeOver($, s, sound, 'chime-pick')
 }
 
 /** Stops what this reading is playing; it keeps the voice. */
 async function hush($: $, r: Run) {
-  if (r.server !== undefined) await call($, '/v1/stop', { owner: r.owner })
+  if (r.isClaimed) await call($, '/v1/stop', { owner: r.owner })
 }
 
 /**
@@ -619,6 +665,11 @@ async function close($: $, r: Run) {
   r.word = null
   spin($, r)
   if (run === r) run = null
+  if (r.id !== HELLO) {
+    places.delete(r.mark)
+    if (r.index > 0 && r.index < r.speech.length) places.set(r.mark, { index: r.index, count: r.speech.length })
+    if (places.size > PLACES_KEPT) places.delete(places.keys().next().value ?? '')
+  }
   // Its player goes, unless another reading shows its own there already.
   await update($, player, p => (p?.id === r.id && p.mark === r.mark ? null : p))
   await letGo($, r)

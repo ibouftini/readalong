@@ -17,7 +17,7 @@
 #
 # It says all this before it starts. uv's Python and cache go in the same folder, so removing the
 # folder removes everything. Nothing runs in the background afterwards: the plugin starts the
-# voice when a Claude Code session starts (about two seconds), and the voice stops a minute after
+# voice when a Claude Code session starts (a few seconds), and the voice stops a minute after
 # the last session closes.
 set -eu
 

@@ -24,7 +24,8 @@ in DIR/token, readable by the user alone):
                             server. `lang` is the language it is said in: en (the default), fr,
                             es, it, pt, hi, de or nl. `english` names the words of `input` said
                             in English whatever `lang` is, as [from, to) pairs of word numbers
-    POST /v1/play           {clip | sound, owner, player?, overlay?} -> {play}, once it sounds
+    POST /v1/play           {clip | sound, owner, player?, overlay?} -> {play}, once it sounds;
+                            `sound` is a chime: rise, ripple or chord
     POST /v1/wait           {play, seconds} -> {state}: playing, done, stopped, taken, mic or failed
     POST /v1/stop           {owner}: stops what `owner` is playing
     POST /v1/claim          {owner, yields, ignores_mic?} -> {granted, reason?}: makes `owner` the
@@ -67,6 +68,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import wave
@@ -85,6 +87,8 @@ VERSION = '0.2.3'
 # What the plugin and the service must agree on; raised when a route changes its meaning.
 PROTOCOL = 6
 DEFAULT_PORT = 8881
+# The chimes, by name: each is DIR/chimes/<name>.wav. The plugin's settings offer the same.
+CHIMES = ('rise', 'ripple', 'chord')
 MAX_INPUT = 4000
 MAX_BODY = 1 << 20
 MAX_CLIPS = 300
@@ -124,6 +128,20 @@ WINSOUND = 'import sys, winsound; winsound.PlaySound(sys.argv[1], winsound.SND_F
 SILENCE = 'import sys, time; time.sleep(float(sys.argv[1]))'
 
 
+# Asks an address directly, whatever proxy the system or the environment names.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ask(request: urllib.request.Request, timeout: float) -> Any:
+    """
+    Opens a request, one to this computer directly: a company's proxy, which urllib would hand
+    it to where HTTP_PROXY names one, cannot reach a program here, and answers in its place.
+    """
+    host = (urllib.parse.urlsplit(request.full_url).hostname or '').lower()
+    is_here = host in ('localhost', '::1') or host.startswith('127.')
+    return DIRECT.open(request, timeout=timeout) if is_here else urllib.request.urlopen(request, timeout=timeout)
+
+
 class Refused(Exception):
     """A request that cannot be answered as asked; `status` is the HTTP status, `code` names the case."""
 
@@ -157,6 +175,13 @@ def player_names() -> list[str]:
     return ['pw-play', 'paplay', 'aplay', 'ffplay'] + (['powershell'] if is_wsl() else [])
 
 
+def chime_path(data: Path, sound: str) -> Path | None:
+    """The file of the chime `sound`, in the voice's folder; None when there is no such chime."""
+    # A session still open on readalong 0.2.3 or earlier asks for its one chime by this name.
+    name = CHIMES[0] if sound == 'chime' else sound
+    return data / 'chimes' / f'{name}.wav' if name in CHIMES else None
+
+
 def player_command(name: str, path: Path, seconds: float) -> list[str] | None:
     """The command that plays `path` to its end with the player `name`; None when it is not installed."""
     # The interpreter itself rather than the environment's launcher, so stopping it stops the sound.
@@ -184,6 +209,50 @@ def player_command(name: str, path: Path, seconds: float) -> list[str] | None:
     if name in ('pw-play', 'paplay', 'afplay'):
         return [exe, str(path)]
     return None
+
+
+def is_installed(name: str) -> bool:
+    """Whether this computer has the player `name`."""
+    if name in ('null', 'winsound'):
+        return True
+    return shutil.which('powershell.exe' if name == 'powershell' else name) is not None
+
+
+def has_sound_output() -> bool:
+    """Whether a sound played on this Linux computer has somewhere to go: a sound server, or a device of its own."""
+    if os.environ.get('PULSE_SERVER') or os.environ.get('PIPEWIRE_REMOTE'):
+        return True
+    if any(Path('/dev/snd').glob('pcm*p')):  # playback devices end in p, recording ones in c
+        return True
+    runtime = runtime_dir()
+    # Where the players look for a sound server: PulseAudio's, one for the whole system, and PipeWire's.
+    sockets = [
+        os.path.join(os.environ.get('PULSE_RUNTIME_PATH') or os.path.join(runtime, 'pulse'), 'native'),
+        '/run/pulse/native',
+        os.path.join(os.environ.get('PIPEWIRE_RUNTIME_DIR') or runtime, 'pipewire-0'),
+    ]
+    return any(os.path.exists(path) for path in sockets)
+
+
+def runtime_dir() -> str:
+    """The folder of this user's sockets on Linux, for a session that does not name it, as one started by a tool may not."""
+    return os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+
+
+def why_silent() -> str:
+    """Why nothing played on this computer would be heard; empty where it would be, as far as can be told."""
+    names = player_names()
+    if IS_WINDOWS or sys.platform == 'darwin' or names == ['null']:
+        return ''
+    if not any(is_installed(name) for name in names):
+        return f'no audio player was found; {no_player_hint()}'
+    # A container on Windows runs on WSL's kernel too, but cannot have Windows play the sound.
+    if (is_wsl() and is_installed('powershell')) or has_sound_output():
+        return ''
+    return (
+        'this computer has no sound output, and the voice plays on the computer Claude Code runs on: '
+        'over SSH or in a container, that is not the one you listen to'
+    )
 
 
 def no_player_hint() -> str:
@@ -380,7 +449,8 @@ class Voice:
         Starts playing `path`, and returns once it sounds or has failed.
 
         A sound of the reading that is heard replaces what was playing. An `overlay` sounds over
-        it instead, and is nobody's turn: the chime of an answer that gave way.
+        it instead, and is nobody's turn: the chime of an answer that gave way, or one just picked
+        in the settings. It replaces its owner's last one, so chimes picked in a row never pile up.
         """
         play = Play(owner, overlay)
         with self.lock:
@@ -393,6 +463,10 @@ class Voice:
                     self._end(self.current, 'stopped')
                 self.current = play
                 self.seen = time.monotonic()
+            else:
+                for last in self.plays.values():
+                    if last.overlay and last.owner == owner:
+                        self._end(last, 'stopped')
             self.plays[play.id] = play
             for old in [k for k, p in self.plays.items() if p.state != 'playing'][:-50]:
                 del self.plays[old]
@@ -428,8 +502,12 @@ class Voice:
         if wanted != 'auto':
             return [wanted]
         now = time.monotonic()
+        names = player_names()
         with self.lock:
-            return [name for name in player_names() if now - self.broken.get(name, -BROKEN_S) >= BROKEN_S]
+            working = [name for name in names if now - self.broken.get(name, -BROKEN_S) >= BROKEN_S]
+        # With every player here failing, all are tried again: the reason one gives says more than
+        # that none was found.
+        return working if any(is_installed(name) for name in working) else names
 
     def _run(self, play: Play, path: Path, seconds: float, wanted: str) -> None:
         why = f'no audio player was found; {no_player_hint()}'
@@ -853,7 +931,7 @@ def from_upstream(upstream: str, text: str, voice: str, speed: float) -> tuple[b
         f'{upstream.rstrip("/")}/v1/audio/speech', data=body.encode(), headers={'Content-Type': 'application/json'}
     )
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with ask(request, 120) as response:
             audio = response.read()
             starts = response.headers.get('X-Word-Starts', '')
     except urllib.error.HTTPError as err:
@@ -880,6 +958,9 @@ def load(model: Path, voices: Path) -> Kokoro:
     """The model, with its phoneme durations handed out when it has them; without, as it is."""
     from kokoro_onnx import Kokoro
 
+    if IS_WINDOWS:
+        lend_espeak_its_data()
+
     timed = model.with_suffix('.timed.onnx')
     try:
         patch = with_durations()
@@ -899,6 +980,30 @@ def load(model: Path, voices: Path) -> Kokoro:
     except Exception as err:  # another export, without that value, or no room on the disk
         log(f'words will not be timed ({err})')
     return Kokoro(str(model), str(voices))
+
+
+def lend_espeak_its_data() -> None:
+    """
+    Has espeak-ng find its data in a folder whose name has an accent ("C:\\Users\\Lucía"), on
+    Windows. phonemizer gives it the folder's path in UTF-8, and espeak-ng opens files by the
+    system's own encoding, which reads that as another folder: it then ends the whole program.
+    A path from the folder the service runs in, the voice's own, has none of the user's names.
+    """
+    from phonemizer.backend.espeak.api import EspeakAPI
+
+    given = EspeakAPI._data_path_argument
+
+    def from_here(*args: Any) -> bytes:
+        path: bytes = given(*args)
+        if path.isascii():
+            return path
+        try:
+            near = os.path.relpath(path.decode())
+        except ValueError:  # on another drive
+            return path
+        return near.encode() if near.isascii() else path
+
+    EspeakAPI._data_path_argument = staticmethod(from_here)
 
 
 def with_durations() -> bytes:
@@ -1278,7 +1383,7 @@ class Service:
         if self.kokoro is None:
             raise Refused(503, 'the voice model is not installed', 'no-model')
         if voice not in self.voices:
-            raise Refused(400, f'unknown voice "{voice}"; this voice has {", ".join(sorted(self.voices))}', 'unknown-voice')
+            raise Refused(400, f'there is no voice called "{voice}"; the readalong voice has: {", ".join(sorted(self.voices))}', 'unknown-voice')
         try:
             with self.making:
                 samples, rate, starts = speak(self.kokoro, text, voice, speed, language, english)
@@ -1305,9 +1410,11 @@ class Service:
         if wanted != 'auto' and wanted not in PLAYER_SETTINGS:
             raise Refused(400, f'unknown player "{wanted}"')
         if 'sound' in body:
-            path, seconds = self.data / 'chime.wav', 0.6
-            if body['sound'] != 'chime' or not path.exists():
+            path = chime_path(self.data, str(body['sound']))
+            if path is None or not path.exists():
                 raise Refused(404, 'no such sound', 'unknown-sound')
+            with wave.open(str(path)) as sound:
+                seconds = sound.getnframes() / sound.getframerate()
         else:
             clip = self.clips.get(str(body.get('clip') or ''))
             if clip is None or not clip.path.exists():
@@ -1463,12 +1570,12 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
             name = host if host.endswith(']') else host.rsplit(':', 1)[0]
             if name.strip('[]').lower() not in ('127.0.0.1', 'localhost', '::1'):
                 return False
-            origin = self.headers.get('Origin', '').lower()
-            if origin.startswith(('http://', 'https://')):
-                site = origin.split('://', 1)[1]
-                site = site if site.endswith(']') else site.rsplit(':', 1)[0]
-                return site.strip('[]') in ('127.0.0.1', 'localhost', '::1')
-            return True
+            origin = self.headers.get('Origin')
+            if origin is None:
+                return True  # not a web page
+            # "null" is a page too: one in a frame shut off from its site.
+            site = re.sub(r':\d+$', '', origin.lower().partition('://')[2])
+            return site.strip('[]') in ('127.0.0.1', 'localhost', '::1')
 
         def answer(self, status: int, data: dict[str, Any]) -> None:
             self.reply(status, 'application/json', json.dumps(data).encode())
@@ -1552,7 +1659,7 @@ def finish_removal(data: Path) -> None:
     folder itself, but a file in use stays (Windows): the running voice's own. A folder left
     whole was kept on purpose (`claude plugin uninstall --keep-data`) and stays.
     """
-    is_whole = (data / 'ready.json').exists() and (data / 'chime.wav').exists()
+    is_whole = (data / 'ready.json').exists() and all((data / 'chimes' / f'{name}.wav').exists() for name in CHIMES)
     if is_whole or data.parent.name != 'data' or not data.name.startswith(PLUGIN) or not data.is_dir():
         return
     if not IS_WINDOWS:
@@ -1566,6 +1673,8 @@ def finish_removal(data: Path) -> None:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows this would let two services take the same port, rather than free one just left.
+    allow_reuse_address = not IS_WINDOWS
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         # A client that closed its connection, as a session that ended or a wait given up does: nothing
@@ -1578,9 +1687,17 @@ class Server(ThreadingHTTPServer):
 def run(args: argparse.Namespace) -> int:
     data: Path = args.data.resolve()
     data.mkdir(parents=True, exist_ok=True)
+    # Its own folder, whose path espeak-ng cannot always be given whole (lend_espeak_its_data).
+    os.chdir(data)
+    # ONNX Runtime, which runs the voice, sends Microsoft usage data unless told not to before it
+    # is loaded: a device id, this computer's processor, memory and system, and Python's path.
+    os.environ['ORT_DISABLE_TELEMETRY'] = '1'
     if not IS_WINDOWS:
-        # ONNX Runtime keeps a device id in the user's cache folder; here it goes with the voice.
+        # What readalong up to 0.2.3 let it keep there: the device id, and events still to send.
         os.environ['XDG_CACHE_HOME'] = str(data / '.cache')
+        shutil.rmtree(data / '.cache' / 'Microsoft', ignore_errors=True)
+    if sys.platform == 'linux' and os.path.isdir(runtime_dir()):
+        os.environ['XDG_RUNTIME_DIR'] = runtime_dir()  # the players look for the sound server there, and nowhere else
     try:
         server = Server(('127.0.0.1', args.port), BaseHTTPRequestHandler)
     except OSError as err:
@@ -1665,7 +1782,7 @@ def probe(url: str, timeout: float = 1.0) -> tuple[int, dict[str, Any]] | None:
     """What URL/health answers: its status and what it says; None when nothing answers."""
     try:
         try:
-            response = urllib.request.urlopen(f'{url.rstrip("/")}/health', timeout=timeout)
+            response = ask(urllib.request.Request(f'{url.rstrip("/")}/health'), timeout)
         except urllib.error.HTTPError as err:
             response = err  # A refusal answers too: its body is read below, where a timeout is caught.
         with response:
@@ -1811,7 +1928,7 @@ def stop(args: argparse.Namespace) -> int:
             data=b'{}',
             headers={'Content-Type': 'application/json', 'X-Readalong-Token': token_of(args.data.resolve())},
         )
-        urllib.request.urlopen(request, timeout=5).close()
+        ask(request, 5).close()
     except (urllib.error.URLError, OSError) as err:
         print(f'the voice on port {args.port} did not take the request to stop ({err})', file=sys.stderr)
         return 1
@@ -1822,6 +1939,14 @@ def stop(args: argparse.Namespace) -> int:
         time.sleep(0.1)
     print(f'the voice on port {args.port} is still answering', file=sys.stderr)
     return 1
+
+
+def sound(args: argparse.Namespace) -> int:
+    """Whether this computer can be heard, for the installer to ask before it downloads anything."""
+    why = why_silent()
+    if why:
+        print(why, file=sys.stderr)
+    return 1 if why else 0
 
 
 def spawn(args: argparse.Namespace) -> int:
@@ -1864,6 +1989,7 @@ def main() -> int:
     starting.add_argument('--seconds', type=float, default=60)
     starting.set_defaults(act=start)
     served('stop', 'stop the running service').set_defaults(act=stop)
+    commands.add_parser('sound', help='say whether this computer can play sound').set_defaults(act=sound)
     spawning = commands.add_parser('spawn', help='run a shell command in the background')
     spawning.add_argument('shell_command')
     spawning.set_defaults(act=spawn)

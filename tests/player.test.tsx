@@ -9,9 +9,13 @@ const TEXT = 'First sentence here. Second one follows!\n\n- A list item.\n\n```\
 const S1 = 'First sentence here.'
 const S2 = 'Second one follows!'
 const S3 = 'A list item.'
+/** What the last sentence says: the code after it too, which is drawn and not read. */
+const S3_SAID = 'A list item. Code, 1 line.'
 const YELLOW = '#F9C74F'
 /** The colour row's swatches, by the word each is labelled with. */
 const SWATCHES = ['Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue']
+/** The chime row's choices, as labelled. */
+const CHIMES = ['Rise', 'Ripple', 'Chord', 'Off']
 // Each act waits for the reading's background work to settle, so a whole reading takes seconds.
 const SLOW = { timeoutMs: 30_000 }
 const HOME = '/home/u'
@@ -20,7 +24,7 @@ const VOICE = `${HOME}/.claude/plugins/data/readalong-readalong`
 const PYTHON = `${VOICE}/server/.venv/bin/python`
 
 /** Whether a Markdown is a clear area to click over an icon or a colour, not part of the reply. */
-const isClickArea = (found: { props: Record<string, unknown> }) => /^# \[\u00a0+\]\(file:\S+\)$/.test(String(found.props.text))
+const isClickArea = (found: { props: Record<string, unknown> }) => /^# \[\u00a0+[^\]]*\]\(file:\S+\)$/.test(String(found.props.text))
 
 /** Presses a control as a click does: a button, or the link of a clear area laid over an icon or a colour. */
 async function press(ui: Pressable, key: string): Promise<void> {
@@ -74,6 +78,11 @@ async function isIdle(ui: Drawing): Promise<boolean> {
   return (await icons(ui)).join() === 'Read aloud,Settings' && (await ui.find({ key: 'read' })) !== undefined
 }
 
+/** Whether the reply offers to read on from where its reading ended, or from its start. */
+async function isStoppedPartWay(ui: Drawing): Promise<boolean> {
+  return (await icons(ui)).join() === 'Read on from where it stopped,Read from the start,Settings'
+}
+
 type Host = {
   said: string[]
   voices: string[]
@@ -81,7 +90,7 @@ type Host = {
   langs: string[]
   /** The words of each sentence asked to be said in English; [] where none were. */
   english: unknown[]
-  /** What the service played, by `heard`; the chime as `chime`, or `chime (over)` over another reading. */
+  /** What the service played, by `heard`; a chime by its name, as `rise`, or `rise (over)` over another reading. */
   played: string[]
   /** The player each sound was asked of. */
   players: string[]
@@ -92,6 +101,8 @@ type Host = {
   toasts: string[]
   /** How the reader held the voice: claim:yield, claim:take, release. */
   listed: string[]
+  /** What the session told the voice of itself: true for open, false for closed. */
+  opened: boolean[]
   /** The commands the plugin ran, by their first two words after the program. */
   ran: string[][]
   /** Paths the plugin checked for. */
@@ -165,6 +176,7 @@ function fakeMachine(
     stops: 0,
     toasts: [],
     listed: [],
+    opened: [],
     ran: [],
     checked: [],
     state,
@@ -229,7 +241,7 @@ function fakeMachine(
       if (typeof body.clip === 'string' && !clips.has(body.clip)) return json({ error: 'no such clip', code: 'unknown-clip' }, 404)
       const id = `play-${(count += 1)}`
       if (body.player === options.failPlayer) return json({ play: id, state: 'failed', error: 'Connection refused' })
-      host.played.push(body.sound === 'chime' ? (isOverlay ? 'chime (over)' : 'chime') : String(body.clip))
+      host.played.push(typeof body.sound === 'string' ? `${body.sound}${isOverlay ? ' (over)' : ''}` : String(body.clip))
       let wake = () => {}
       const ended = new Promise<void>(resolve => (wake = resolve))
       const play: Play = { id, owner, state: 'playing', endsAt: clock.now() + 1000, wake, ended }
@@ -265,6 +277,10 @@ function fakeMachine(
     }
     if (route === '/v1/mic') {
       if (heardOwner === owner) isMicIgnored = body.ignores_mic === true
+      return json({})
+    }
+    if (route === '/v1/session') {
+      host.opened.push(body.open === true)
       return json({})
     }
     if (route === '/v1/release') {
@@ -324,7 +340,7 @@ test('play reads the first sentence and lights it, then moves on by itself', SLO
   expect(await ui.find({ type: 'Text', text: '1 / 3' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '1×' })).toBeDefined()
   // The next two sentences are made ahead, while the first plays.
-  expect(host.said).toEqual(['First sentence here. @1', 'Second one follows! @1', 'A list item. @1'])
+  expect(host.said).toEqual(['First sentence here. @1', 'Second one follows! @1', `${S3_SAID} @1`])
   expect(host.players).toEqual(['auto'])
 
   await clock.advance(1000)
@@ -493,7 +509,7 @@ test('a reading that a microphone stops holds still, with no toast, and resumes 
   expect(host.played).toHaveLength(3)
   expect(host.played.at(-1)).toBe(heard(S2))
   await clock.advance(1000)
-  expect(host.played.at(-1)).toBe(heard(S3))
+  expect(host.played.at(-1)).toBe(heard(S3_SAID))
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -628,7 +644,7 @@ test('with the microphone ignored, picked while reading, the reading goes on; it
   // A later session starts with it as picked, and with the section folded again.
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   expect(await ui.find({ key: 'micPause:Ignore' })).toBeUndefined()
-  await press(ui, 'read')
+  await press(ui, 'restart')
   host.setMic(true)
   await clock.advance(1000)
   expect(host.played.at(-1)).toBe(heard(S2))
@@ -668,7 +684,7 @@ test('picking what the microphone does never takes the voice back from another s
   await ui.unmount()
 })
 
-test('micPause off in /config: an answer is read automatically while a microphone records', { ...SLOW, options: { autoRead: true, chime: false, micPause: false } }, async ($, on) => {
+test('micPause off in /config: an answer is read automatically while a microphone records', { ...SLOW, options: { autoRead: true, chimeSound: 'off', micPause: false } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -694,7 +710,7 @@ test('a message the person sends stops the reading, as speaking does', SLOW, asy
 
   await $.prompt.submit({ text: 'And what about the rest?', origin: { kind: 'composer' }, wait: false })
   await clock.settle()
-  expect(await isIdle(ui)).toBe(true)
+  expect(await isStoppedPartWay(ui)).toBe(true)
   await clock.advance(5000)
   expect(host.played).toHaveLength(2)
   expect(host.listed.at(-1)).toBe('release')
@@ -713,7 +729,7 @@ test('a message that is not the person\'s, as a background task\'s, leaves the r
 
   await $.prompt.submit({ text: 'The build finished.', origin: { kind: 'task-notification' }, wait: false })
   await clock.advance(1000)
-  expect(host.played).toEqual([heard(S1), heard(S2), heard(S3)])
+  expect(host.played).toEqual([heard(S1), heard(S2), heard(S3_SAID)])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -847,7 +863,7 @@ test('with the voice not installed, the play button offers to install it, and re
   await press(ui, 'install')
   const [command] = host.ran.filter(argv => argv[0] === 'sh')
   expect(command?.[1]).toMatch(/\/server\/bootstrap\.sh$/)
-  expect(command?.slice(2, 5)).toEqual(['--progress', 'json', '--no-sound'])
+  expect(command?.slice(2, 5)).toEqual(['--progress', 'json', '--no-sentence'])
   expect(await ui.find({ type: 'Text', text: 'Installing the voice, step 1 of 4 (0:00)' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Fetching uv, which installs Python and its packages…' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Keep working meanwhile/ })).toBeDefined()
@@ -867,7 +883,7 @@ test('with the voice not installed, the play button offers to install it, and re
 test('an install that stops says why, and can be tried again or put away', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
-  fakeMachine(on, clock, {
+  const host = fakeMachine(on, clock, {
     isInstalled: false,
     install: [{ line: '{"step":"failed","error":"uv could not be fetched; install it yourself (https://docs.astral.sh/uv/), then run this again"}' }],
   })
@@ -876,6 +892,8 @@ test('an install that stops says why, and can be tried again or put away', SLOW,
   await press(ui, 'install')
   expect(await ui.find({ type: 'Text', text: /^The install stopped: uv could not be fetched/ })).toBeDefined()
   expect((await ui.find({ key: 'install' }))?.props.label).toBe('Try again')
+  // Said in a toast too: a long install fails long after the press that began it.
+  expect(host.toasts).toEqual([expect.stringMatching(/^The readalong voice was not installed: uv could not be fetched/)])
   await press(ui, 'dismiss')
   expect(await ui.find({ key: 'install' })).toBeUndefined()
   await ui.unmount()
@@ -922,7 +940,7 @@ test('with a server of your own that is down, a toast says so', { ...SLOW, optio
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
   expect(host.toasts).toEqual([
-    'Could not read this aloud: nothing answers at http://127.0.0.1:8880; start it, or set a start command in /config',
+    'Could not read this aloud: nothing answers at http://127.0.0.1:8880; start it, or set a start command in readalong\'s settings',
   ])
   expect(await isIdle(ui)).toBe(true)
   await ui.unmount()
@@ -1004,7 +1022,7 @@ test('the gear opens and closes the settings menu, under its own reply only', SL
   // The choice in force is labelled in Claude's orange.
   const off = await ui.findAll({ type: 'Text', text: 'Off' })
   expect(off.some(label => label.props.color === 'claude')).toBe(true)
-  expect(await chosen(ui, 'chime', ['On', 'Off'])).toBe('On')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
   expect(await chosen(ui, 'highlight', ['Marker', 'Underline', 'Off'])).toBe('Marker')
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Yellow')
   expect(await chosen(ui, 'follow', ['Sentence', 'Word'])).toBe('Sentence')
@@ -1027,14 +1045,14 @@ test('auto-read and the chime picked in the menu are remembered by a later sessi
   await press(ui, 'autoRead:On')
   await press(ui, 'chime:Off')
   expect(await chosen(ui, 'autoRead', ['On', 'Off'])).toBe('On')
-  expect(await chosen(ui, 'chime', ['On', 'Off'])).toBe('Off')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   // A new session starts with the menu closed and the picks kept.
   expect(await ui.find({ key: 'autoRead:On' })).toBeUndefined()
   await press(ui, 'settings')
   expect(await chosen(ui, 'autoRead', ['On', 'Off'])).toBe('On')
-  expect(await chosen(ui, 'chime', ['On', 'Off'])).toBe('Off')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
   await ui.unmount()
 })
 
@@ -1341,7 +1359,7 @@ test('a voice picked while reading says the current sentence again in it, and go
   expect(await litColour(ui, S2)).toBe(YELLOW)
   expect(host.played.at(-1)).toBe(heard(S2, 1, 'bf_emma'))
   await clock.advance(1000)
-  expect(host.played.at(-1)).toBe(heard(S3, 1, 'bf_emma'))
+  expect(host.played.at(-1)).toBe(heard(S3_SAID, 1, 'bf_emma'))
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -1494,7 +1512,7 @@ test('with auto-read on, a finished answer is read from the block it is drawn in
   await clock.settle()
   // A soft chime first, while the first sentence is made; then the answer.
   expect(host.listed).toEqual(['claim:yield'])
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   expect(host.said[0]).toBe('The answer is here. @1')
   expect(await litColour(ui, A1)).toBe(YELLOW)
   await clock.advance(1000)
@@ -1508,7 +1526,7 @@ test('with auto-read on, a finished answer is read from the block it is drawn in
   await ui.unmount()
 })
 
-test('with the chime turned off, auto-read starts with the answer itself', { ...SLOW, options: { autoRead: true, chime: false } }, async ($, on) => {
+test('with the chime turned off, auto-read starts with the answer itself', { ...SLOW, options: { autoRead: true, chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -1530,8 +1548,9 @@ test('while another session is heard, an answer read automatically gives way: on
   await $.turn.complete(answered(ANSWER))
   await clock.advance(5000)
   expect(host.listed).toEqual(['claim:yield'])
-  expect(host.played).toEqual(['chime (over)'])
+  expect(host.played).toEqual(['rise (over)'])
   expect(host.said).toEqual([])
+  expect(host.toasts).toEqual(['This answer is ready, and not read: another session is being read aloud'])
   expect(await isIdle(ui)).toBe(true)
   await ui.unmount()
 })
@@ -1552,7 +1571,7 @@ test('while a microphone records, an answer read automatically is not read, and 
   await ui.unmount()
 })
 
-test('while another session is heard, with the chime off, an answer read automatically makes no sound', { ...SLOW, options: { autoRead: true, chime: false } }, async ($, on) => {
+test('while another session is heard, with the chime off, an answer read automatically makes no sound', { ...SLOW, options: { autoRead: true, chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { otherHeard: true })
@@ -1578,7 +1597,144 @@ test('the play button reads even while another session is heard', SLOW, async ($
   await ui.unmount()
 })
 
-test('auto-read and the chime turned off in the menu apply to the next answer', { ...SLOW, options: { autoRead: true, chime: true } }, async ($, on) => {
+test('a chime picked is heard at once, and is the one played before the next answer', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await press(ui, 'settings')
+  await press(ui, 'chime:Chord')
+  await clock.settle()
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Chord')
+  await press(ui, 'chime:Ripple')
+  await clock.settle()
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Ripple')
+  // Pressed again, it is heard again; off makes no sound.
+  await press(ui, 'chime:Ripple')
+  await press(ui, 'chime:Off')
+  await press(ui, 'chime:Ripple')
+  await clock.settle()
+  expect(host.played).toEqual(['chord (over)', 'ripple (over)', 'ripple (over)', 'ripple (over)'])
+  // It takes no one's turn: the voice is never claimed for it.
+  expect(host.listed).toEqual([])
+
+  host.played.length = 0
+  await $.turn.complete(answered(ANSWER))
+  await clock.settle()
+  expect(host.played).toEqual(['ripple'])
+  await clock.advance(1000)
+  expect(host.played).toEqual(['ripple', heard(A1)])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('a chime picked while a reply is read sounds over it, and the reading goes on', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await press(ui, 'settings')
+  await press(ui, 'chime:Chord')
+  await clock.settle()
+  expect(host.played).toEqual([heard(S1), 'chord (over)'])
+  expect(host.stops).toBe(0)
+  await clock.advance(1000)
+  expect(host.played).toEqual([heard(S1), 'chord (over)', heard(S2)])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('of chimes picked while the voice starts, the last alone is heard; none where it is not installed', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isUp: false, startMs: 2000 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'settings')
+  const pressed = [press(ui, 'chime:Chord'), press(ui, 'chime:Ripple')]
+  await clock.advance(3000)
+  await Promise.all(pressed)
+  await clock.settle()
+  expect(host.played).toEqual(['ripple (over)'])
+
+  host.idleStop()
+  host.state.isInstalled = false
+  await press(ui, 'chime:Chord')
+  await clock.settle()
+  expect(host.played).toEqual(['ripple (over)'])
+  expect(host.toasts).toEqual([])
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Chord')
+  await ui.unmount()
+})
+
+for (const surface of ['vscode', 'terminal'] as const) {
+  test(`the chimes and Off are one row, in the menu and the panel (${surface})`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    fakeMachine(on, clock)
+    const menu = await $.ui.mount({ ...reply(), surface })
+    await press(menu, 'settings')
+    const panel = await $.ui.mount({ ...PANEL, surface })
+    for (const ui of [menu, panel]) {
+      expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
+      expect((await ui.find({ key: 'row:chime' }))?.text).toMatch(/Chime.*Rise.*Ripple.*Chord.*Off/s)
+    }
+    await press(panel, 'chime:Chord')
+    // Picked in one, it shows in the other.
+    expect(await chosen(menu, 'chime', CHIMES)).toBe('Chord')
+    await panel.unmount()
+    await menu.unmount()
+  })
+}
+
+test('a chime turned off in /config before there were three stays off, until one is picked', { ...SLOW, options: { autoRead: true, chime: false } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await press(ui, 'settings')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
+  await $.turn.complete(answered(ANSWER))
+  await clock.settle()
+  expect(host.played).toEqual([heard(A1)])
+  await press(ui, 'stop')
+
+  await press(ui, 'chime:Rise')
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await press(ui, 'settings')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
+  await ui.unmount()
+})
+
+test('a chime turned off in the menu before there were three stays off, unless one is set in /config', { ...SLOW, options: { chimeSound: 'rise' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on, { chime: { value: false, configured: true } })
+  fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await press(ui, 'settings')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
+  await ui.unmount()
+})
+
+test('a chime set in /config is used over one turned off before there were three', { ...SLOW, options: { chimeSound: 'chord', chime: false } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on, { chime: { value: false, configured: true } })
+  fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await press(ui, 'settings')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Chord')
+  await ui.unmount()
+})
+
+test('auto-read and the chime turned off in the menu apply to the next answer', { ...SLOW, options: { autoRead: true, chimeSound: 'rise' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -1897,7 +2053,7 @@ test('/readalong asks for room for the classic layout\'s extra lines', SLOW, asy
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   await clock.settle()
-  expect(asked).toEqual([28, 31])
+  expect(asked).toEqual([30, 33])
 })
 
 test('when a reading ends by itself, the panel lets it go', SLOW, async ($, on) => {
@@ -1968,6 +2124,7 @@ test('a lone player letter at the prompt works the player and is not sent to Cla
   expect(paused.drop).toMatch(/paused/)
   await clock.settle()
   expect(host.listed.at(-1)).toBe('release')
+  expect(await shown.find({ type: 'Text', text: 'type p + Enter to read on' })).toBeDefined()
   // A longer message is the person's, and goes to Claude, ending the reading as before.
   await $.prompt.submit({ text: 'please continue', origin: { kind: 'composer' }, wait: false })
   expect(sent).toEqual(['p', 'please continue'])
@@ -2116,11 +2273,11 @@ test('an answer that ends before its block is drawn is read at once, and its blo
   on('turn.complete', (_, e) => ({ text: e.answer }))
   await $.turn.complete(answered(ANSWER))
   await clock.advance(100)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   // The editor draws the answer now: its block takes the reading over, lit and with its player.
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await clock.advance(1000)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   expect(await litColour(ui, A1)).toBe(YELLOW)
   expect(await toggleShows(ui)).toBe('Pause')
   // Its controls work the reading: pause, then resume.
@@ -2141,7 +2298,7 @@ test('a short answer last drawn mid-sentence is read when the turn ends', { ...S
   const ui = await $.ui.mount({ ...reply('msg-9', 'The answer is here. It has'), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
   await clock.advance(1000)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   await ui.unmount()
 })
 
@@ -2153,7 +2310,7 @@ test('a long answer drawn while it was written is read in its block', { ...SLOW,
   const ui = await $.ui.mount({ ...reply('msg-9', LONG.slice(0, 170)), surface: 'vscode' })
   await $.turn.complete(answered(LONG))
   await clock.advance(1000)
-  expect(host.played[0]).toBe('chime')
+  expect(host.played[0]).toBe('rise')
   expect(host.said).toHaveLength(3)
   expect(await toggleShows(ui)).toBe('Pause')
   await press(ui, 'stop')
@@ -2169,13 +2326,13 @@ test('an answer that ends while the voice is stopped starts it, shows it loading
   await $.turn.complete(answered(ANSWER))
   await clock.advance(1500)
   expect(await toggleShows(ui)).toBe('Loading')
-  expect(await ui.find({ type: 'Text', text: 'Starting the speech server…' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Starting the voice…' })).toBeDefined()
   expect(host.played).toEqual([])
   await clock.advance(1600)
   expect(host.ran.filter(([, step]) => step === 'start')).toHaveLength(1)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   await clock.advance(1000)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -2211,7 +2368,7 @@ test('a message sent while the voice starts for an answer means it is not read',
   await ui.unmount()
 })
 
-test('of two answers that end while the voice starts, the later is read', { ...SLOW, options: { autoRead: true, chime: false } }, async ($, on) => {
+test('of two answers that end while the voice starts, the later is read', { ...SLOW, options: { autoRead: true, chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { isUp: false, startMs: 3000 })
@@ -2284,7 +2441,7 @@ test('the first answer of a session is read while the session-start update still
   await clock.advance(1000)
   await $.turn.complete(answered(ANSWER))
   await clock.advance(1500)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   await press(ui, 'stop')
   await clock.advance(25_000)
   await ui.unmount()
@@ -2298,19 +2455,19 @@ test('a microphone that starts during the chime pauses the answer, which resumes
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
   await clock.advance(10)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
 
   host.setMic(true)
   await clock.settle()
   expect(await toggleShows(ui)).toBe('Resume')
   await clock.advance(5000)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   expect(host.toasts).toEqual([])
 
   host.setMic(false)
   await press(ui, 'read')
   await clock.advance(10)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -2323,9 +2480,9 @@ test('a slow first sentence: the chime is heard while it is made', { ...SLOW, op
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
   await clock.advance(200)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   await clock.advance(3000)
-  expect(host.played).toEqual(['chime', heard(A1)])
+  expect(host.played).toEqual(['rise', heard(A1)])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -2344,7 +2501,7 @@ test('with auto-read on, the voice is started when a turn begins, so its answer 
   expect(host.state.isUp).toBe(true)
   await $.turn.complete(answered(ANSWER))
   await clock.advance(10)
-  expect(host.played).toEqual(['chime'])
+  expect(host.played).toEqual(['rise'])
   // A subagent's turn starts nothing; the voice up, a turn starts nothing either.
   expect(host.ran.filter(([, step]) => step === 'start')).toHaveLength(1)
   await press(ui, 'stop')
@@ -2360,4 +2517,423 @@ test('with auto-read off, a turn beginning leaves a stopped voice stopped', SLOW
   await clock.advance(5000)
   expect(host.state.isUp).toBe(false)
   expect(host.ran).toEqual([])
+})
+
+/** Takes every message the person sends, as Claude would, and keeps them. */
+function takesMessages(on: On): string[] {
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  return sent
+}
+
+test('a reading paused leaves the letters to Claude, but for p, which reads on', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const sent = takesMessages(on)
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  await press(ui, 'read')
+  await clock.settle()
+  expect(host.listed.at(-1)).toBe('release')
+
+  // Resumed by p, which says so, from the sentence it was in.
+  const resumed = await $.prompt.submit({ text: 'p', origin: { kind: 'composer' }, wait: false })
+  expect(resumed.drop).toMatch(/reading on/)
+  await clock.settle()
+  expect(host.played).toEqual([heard(S1), heard(S2), heard(S2)])
+  expect(sent).toEqual([])
+
+  // Paused to answer a question of Claude's: the answer is Claude's.
+  await press(ui, 'read')
+  expect((await $.prompt.submit({ text: 'n', origin: { kind: 'composer' }, wait: false })).drop).toBeUndefined()
+  expect(sent).toEqual(['n'])
+  await ui.unmount()
+})
+
+test('with the letters off, every letter goes to Claude, and the player names none', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on, { letters: { value: false, configured: true } })
+  fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const sent = takesMessages(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  expect(await ui.find({ type: 'Text', text: /\+ Enter/ })).toBeUndefined()
+  await $.prompt.submit({ text: 'n', origin: { kind: 'composer' }, wait: false })
+  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
+  expect(sent).toEqual(['n', 'r'])
+  await ui.unmount()
+})
+
+test('a reading that ended part-way is read on from there, or from the start', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  takesMessages(on)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  await $.prompt.submit({ text: 'And the rest?', origin: { kind: 'composer' }, wait: false })
+  await clock.settle()
+  expect(await isStoppedPartWay(ui)).toBe(true)
+  await press(ui, 'read')
+  expect(host.played.at(-1)).toBe(heard(S2))
+  expect(await litColour(ui, S2)).toBe(YELLOW)
+
+  await press(ui, 'stop')
+  await press(ui, 'restart')
+  expect(host.played.at(-1)).toBe(heard(S1))
+  // Read to its end, or stepped past it, there is nowhere to go on from.
+  await clock.advance(3000)
+  expect(await isIdle(ui)).toBe(true)
+  await press(ui, 'read')
+  for (const _ of [1, 2, 3]) await press(ui, 'next')
+  expect(await isIdle(ui)).toBe(true)
+  await ui.unmount()
+})
+
+test('r reads the last answer on from where it stopped, and from its start while it is read', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  takesMessages(on)
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  const r = async () => {
+    await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
+    await clock.settle()
+  }
+  await r()
+  await clock.advance(1000)
+  await $.prompt.submit({ text: 's', origin: { kind: 'composer' }, wait: false })
+  await clock.settle()
+  // The panel says where it goes on from.
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  expect((await panel.find({ key: 'panel:read' }))?.props.label).toBe('Read on from sentence 2')
+  expect(await panel.find({ key: 'panel:restart' })).toBeDefined()
+  await panel.unmount()
+
+  await r()
+  expect(host.played).toEqual([heard(S1), heard(S2), heard(S2)])
+  await r()
+  expect(host.played.at(-1)).toBe(heard(S1))
+  // Paused, it goes on from the sentence it is in.
+  await press(ui, 'next')
+  await press(ui, 'read')
+  await r()
+  expect(host.played.at(-1)).toBe(heard(S2))
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('a newer answer leaves the reading under way: its chime alone is heard, and a toast says it is ready', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  takesMessages(on)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await $.turn.complete(answered(ANSWER))
+  await clock.settle()
+  expect(host.toasts).toEqual(['Another answer is ready: play it when this one ends'])
+  await clock.advance(1000)
+  expect(host.played).toEqual([heard(S1), 'rise (over)', heard(S2)])
+
+  // Paused, it is not being listened to: a newer answer is read, and it keeps its place.
+  await press(ui, 'read')
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(1000)
+  expect(host.played.slice(3)).toEqual(['rise', heard(A1)])
+  expect(await isStoppedPartWay(ui)).toBe(true)
+  await ui.unmount()
+})
+
+test('/clear, /resume and /branch keep the settings picked, and end the reading', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on, { speed: { value: 2, configured: 1 }, voice: { value: 'bf_emma', configured: 'af_heart' }, cues: { value: false, configured: true } })
+  const host = fakeMachine(on, clock)
+  on('classic.SessionStart', () => ({}))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  expect(host.played.at(-1)).toBe(heard(S1))
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(await isIdle(ui)).toBe(true)
+  await press(ui, 'read')
+  expect(host.played.at(-1)).toBe(heard(S1, 2, 'bf_emma'))
+  // Skipped parts passed over in silence, as picked.
+  expect(host.said.at(-1)).toBe('A list item. @2')
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('the panel installs the voice, by its key, and says how it goes', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, {
+    isInstalled: false,
+    install: [
+      { line: '{"step":"model","text":"Downloading the voice model","percent":50,"done_mb":155,"total_mb":310}' },
+      { line: '{"step":"done","text":"The voice is installed"}', ms: 3000 },
+    ],
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('classic.SessionStart', () => ({}))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  await clock.settle()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  expect((await panel.find({ key: 'panel:install' }))?.props).toMatchObject({ hotkey: 'i', label: 'Install the voice' })
+  expect(await panel.find({ type: 'Text', text: /downloads about 400 MB, once/ })).toBeDefined()
+
+  await press(panel, 'panel:install')
+  await clock.advance(1000)
+  expect(await panel.find({ type: 'Text', text: 'Downloading the voice model: 155 of 310 MB, 50%…' })).toBeDefined()
+  // /clear empties the session's state; the install goes on, and is still shown.
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(await panel.find({ type: 'Text', text: /^Installing the voice, step 3 of 4/ })).toBeDefined()
+  await clock.advance(3000)
+  expect(host.toasts).toEqual(['The readalong voice is installed'])
+  expect(await panel.find({ key: 'panel:install' })).toBeUndefined()
+  // Nothing was asked to be read.
+  expect(host.played).toEqual([])
+  await panel.unmount()
+  await ui.unmount()
+})
+
+test('an answer asked for before the voice was installed is read once the panel has installed it', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isInstalled: false })
+  takesMessages(on)
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
+  await clock.settle()
+  // Under the reply, where neither a key nor a click may reach, the offer says where they do.
+  expect(await ui.find({ type: 'Text', text: 'or, by keyboard: /readalong, then i' })).toBeDefined()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:install')
+  await clock.settle()
+  expect(host.played).toEqual([heard(S1)])
+  await press(ui, 'stop')
+  await panel.unmount()
+  await ui.unmount()
+})
+
+test('every control and every choice has a name a screen reader can say', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock)
+  const desktop = await $.ui.mount({ ...reply(), surface: 'desktop' })
+  expect((await desktop.find({ key: 'read', type: 'Button' }))?.props.label).toBe('Read aloud')
+  await press(desktop, 'settings')
+  expect((await desktop.find({ key: 'chime:Rise', type: 'Button' }))?.props.label).toBe('Rise, selected')
+  expect((await desktop.find({ key: 'chime:Off', type: 'Button' }))?.props.label).toBe('Off')
+  await desktop.unmount()
+  // In the editor a control is a link: its name is in it, after the blanks that show.
+  const editor = await $.ui.mount({ ...reply('msg-2'), surface: 'vscode' })
+  expect((await editor.find({ key: 'read', type: 'Markdown' }))?.props.text).toMatch(/^# \[\u00a0{60}Read\u00a0aloud\]\(file:/)
+  await editor.unmount()
+})
+
+test('after /clear, /resume and /branch the session goes on telling the voice it is open', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.SessionStart', () => ({}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(31_000)
+  // What Claude Code raises for each: the session's end, then this start alone.
+  for (const source of ['clear', 'resume', 'fork'] as const) {
+    host.opened.length = 0
+    await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+    await $.classic.SessionStart({ source })
+    await clock.settle()
+    expect(host.opened).toEqual([false, true])
+    await clock.advance(61_000)
+    expect(host.opened.slice(2)).toEqual([true, true])
+  }
+})
+
+test('r resumes a paused reading begun from an answer drawn after its turn ended', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  takesMessages(on)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.turn.complete(answered(TEXT))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  await press(ui, 'read')
+  await clock.settle()
+  expect(host.played).toEqual([heard(S1), heard(S2)])
+  await $.prompt.submit({ text: 'r', origin: { kind: 'composer' }, wait: false })
+  await clock.settle()
+  expect(host.played.at(-1)).toBe(heard(S2))
+  await ui.unmount()
+})
+
+test('the panel installs the voice and reads an answer drawn after its turn ended', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isInstalled: false })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.turn.complete(answered(TEXT))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.settle()
+  expect(await ui.find({ key: 'install' })).toBeDefined()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:install')
+  await clock.settle()
+  expect(host.played).toEqual([heard(S1)])
+  await panel.unmount()
+  await ui.unmount()
+})
+
+test('an older reply does not promise to be read when the panel installs the voice', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isInstalled: false, install: [{ line: '{"step":"packages","text":"x"}' }, { line: '{"step":"done"}', ms: 3000 }] })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  const ui2 = await $.ui.mount({ ...reply('msg-2', ANSWER), surface: 'terminal' })
+  await $.turn.complete(answered(ANSWER))
+  await press(ui, 'read')
+  await clock.settle()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:install')
+  await clock.advance(1000)
+  expect(await ui.find({ type: 'Text', text: 'Keep working meanwhile.' })).toBeDefined()
+  await clock.advance(5000)
+  expect(host.toasts).toEqual(['The readalong voice is installed'])
+  expect(host.played).toEqual([])
+  await panel.unmount()
+  await ui.unmount()
+  await ui2.unmount()
+})
+
+test('a voice installed from a reply is not offered again by the panel', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  fakeMachine(on, clock, { isInstalled: false })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
+  await clock.settle()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.settle()
+  await press(ui, 'install')
+  await clock.settle()
+  await clock.advance(5000)
+  expect(await panel.find({ key: 'panel:install' })).toBeUndefined()
+  await panel.unmount()
+  await ui.unmount()
+})
+
+test('paused and resumed while a sentence is made, next still cuts off the one playing', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { synthMs: 500 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(100)
+  await press(ui, 'read')
+  await press(ui, 'read')
+  await clock.advance(1100)
+  expect(host.played).toEqual([heard(S1)])
+  const stops = host.stops
+  await press(ui, 'next')
+  await clock.settle()
+  expect([host.stops, host.played.at(-1)]).toEqual([stops + 1, heard(S2)])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('a reply cleared away is not read when its install ends', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isInstalled: false, install: [{ line: '{"step":"packages","text":"x"}' }, { line: '{"step":"done"}', ms: 3000 }] })
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.SessionStart', () => ({}))
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.settle()
+  await press(ui, 'install')
+  await clock.advance(500)
+  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await ui.unmount()
+  await $.classic.SessionStart({ source: 'clear' })
+  await clock.advance(5000)
+  expect(host.played).toEqual([])
+})
+
+/** An answer whose first 160 characters, which tell it from another, are drawn well before its end. */
+const WRITTEN_LONG =
+  'This answer is long enough that its first hundred and sixty characters are already drawn while the model is still writing the rest of it. Then it goes on for a while longer. And it ends here.'
+
+test('an answer played while it was still being written is read to its end', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', WRITTEN_LONG.slice(0, 170)), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  await $.turn.complete(answered(WRITTEN_LONG))
+  await clock.advance(5000)
+  expect(host.toasts).toEqual([])
+  // Cut short in its second sentence, which is said again whole, and no chime.
+  expect(host.played.slice(-2)).toEqual([heard('Then it goes on for a while longer.'), heard('And it ends here.')])
+  expect(host.played.some(played => played.startsWith('rise'))).toBe(false)
+  await ui.unmount()
+})
+
+test('an answer played once it was all drawn goes on when its turn ends', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  await $.turn.complete(answered(TEXT))
+  await clock.advance(5000)
+  expect([host.toasts, host.played]).toEqual([[], [heard(S1), heard(S2), heard(S3_SAID)]])
+  await ui.unmount()
+})
+
+test('where nothing can be heard the install stops, says why, and goes on when asked to', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const install = [{ line: '{"step":"failed","error":"this computer has no sound output","code":"silent"}' }]
+  const host = fakeMachine(on, clock, { isInstalled: false, install })
+  const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await press(ui, 'read')
+  await clock.settle()
+  await press(ui, 'install')
+  await clock.settle()
+  expect(await ui.find({ type: 'Text', text: 'The install stopped: this computer has no sound output' })).toBeDefined()
+  expect((await ui.find({ key: 'install' }))?.props.label).toBe('Install anyway')
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  expect((await panel.find({ key: 'panel:install' }))?.props.label).toBe('Install anyway')
+  await panel.unmount()
+
+  install.splice(0, 1, { line: '{"step":"done","text":"The voice is installed"}' })
+  await press(ui, 'install')
+  await clock.settle()
+  const commands = host.ran.filter(argv => argv.includes('--progress'))
+  expect(commands.map(argv => argv.find(word => word.startsWith('--no-s')))).toEqual(['--no-sentence', '--no-sound'])
+  expect(host.played).toEqual([heard(S1)])
+  await press(ui, 'stop')
+  await ui.unmount()
 })

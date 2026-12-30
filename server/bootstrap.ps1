@@ -4,6 +4,8 @@
 # voice" is pressed; the arguments are install.py's. Written for Windows PowerShell 5.1 and later.
 
 $Root = Split-Path -Parent $PSScriptRoot
+# A message of Windows' own may hold accented letters, which the plugin reads as UTF-8.
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 # The plugin's data folder in Claude Code's own, which Claude Code removes with the plugin.
 $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
 $HomeDir = if ($env:READALONG_HOME) { $env:READALONG_HOME } else { Join-Path $ClaudeDir 'plugins\data\readalong-readalong' }
@@ -32,7 +34,7 @@ if ($Uninstall) {
     # No voice to run the installer with (an install that stopped early): the plugin is removed here.
     $Claude = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($Claude) { & $Claude.Source plugin uninstall readalong@readalong }
-    else { [Console]::Out.WriteLine('The plugin was not removed; in Claude Code, run:  /plugin uninstall readalong') }
+    else { [Console]::Out.WriteLine('The plugin was not removed; in Claude Code, run:  /plugin uninstall readalong@readalong') }
   }
   # Only a folder readalong made is removed, whatever READALONG_HOME points at.
   $IsOurs = @('readalong', 'readalong-readalong') -contains (Split-Path $HomeDir -Leaf) -or (Test-Path (Join-Path $HomeDir 'server\serve.py'))
@@ -59,15 +61,27 @@ if (-not $Uv) {
   Say 'Fetching uv, which installs Python and its packages'
   # Unmanaged: the two programs in that folder and nothing else, no change to the PATH, no receipt.
   $env:UV_UNMANAGED_INSTALL = Join-Path $HomeDir 'bin'
-  try {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $fetched = Invoke-RestMethod -UseBasicParsing 'https://astral.sh/uv/install.ps1'
-    Invoke-Expression $fetched | Out-Null
-  } catch {
-    # Whether it worked is told by whether uv is there now.
-  }
+  # In a PowerShell of its own: uv's installer ends the one it runs in when it fails, and this one
+  # would go with it, saying nothing.
+  $Fetch = @'
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  Invoke-Expression (Invoke-RestMethod -UseBasicParsing 'https://astral.sh/uv/install.ps1')
+} catch { Write-Output $_.Exception.Message }
+'@
+  $Encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Fetch))
+  $Said = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand $Encoded 2>$null |
+    ForEach-Object { "$_" -split '[\r\n]+' } | Where-Object { $_.Trim() })
   $Uv = Find-Uv
-  if (-not $Uv) { Fail 'uv could not be fetched; install it yourself (https://docs.astral.sh/uv/), then run this again' }
+  if (-not $Uv) {
+    # The first line that names an error, else the last, without what would break a JSON string.
+    $Why = $Said | Where-Object { $_ -match 'error|failed' } | Select-Object -First 1
+    if (-not $Why) { $Why = $Said | Select-Object -Last 1 }
+    if (-not $Why) { $Why = 'no reason given' }
+    $Why = $Why -replace '[\x00-\x1f"\\]+', ' '
+    Fail "uv could not be fetched from astral.sh ($Why); install it yourself (https://docs.astral.sh/uv/), then run this again"
+  }
 }
 
 # Whichever uv runs, the Python it downloads and its cache go in readalong's folder, so removing

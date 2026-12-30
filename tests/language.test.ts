@@ -8,6 +8,8 @@ test('an English reply is English, code, paths and a French quote in it or not',
   expect(languageOf('```python\nprint("bonjour le monde et la vie")\n```\nThat prints a greeting.').code).toBe('en')
   // Too short to tell: read, as before.
   expect(languageOf('Oui, merci.').code).toBe('en')
+  // Greek letters standing alone are maths, not Greek.
+  expect(languageOf('Here σ is 1.2, μ is 0 and β is 3.').code).toBe('en')
 })
 
 test('a reply in French, Spanish or German is told apart from English', () => {

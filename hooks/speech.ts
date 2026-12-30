@@ -17,9 +17,10 @@
 // then put back, and the sentence says which of its words they are (`Said.english`), so the
 // voice says those by English rules.
 
+import { LONE_GREEK } from './language'
 import type { Spoken } from './language'
-import { WORDS } from './words'
-import type { Words } from './words'
+import { cutAmount, WORDS } from './words'
+import type { Scale, Words } from './words'
 
 /** File extensions read as "name dot extension". */
 const EXTENSIONS =
@@ -58,12 +59,40 @@ const TEX_WORDS: Record<string, string> = {
 for (const letter of GREEK) TEX_WORDS[letter] = letter.replace(/^var/, '')
 for (const letter of GREEK) TEX_WORDS[letter[0]!.toUpperCase() + letter.slice(1)] = `capital ${letter}`
 
+const GREEK_NAMES: Record<string, string> = {
+  α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'epsilon', ϵ: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ϑ: 'theta',
+  ι: 'iota', κ: 'kappa', λ: 'lambda', μ: 'mu', ν: 'nu', ξ: 'xi', ο: 'omicron', π: 'pi', ρ: 'rho', σ: 'sigma', ς: 'sigma',
+  τ: 'tau', υ: 'upsilon', φ: 'phi', ϕ: 'phi', χ: 'chi', ψ: 'psi', ω: 'omega',
+}
+
+/**
+ * Greek letters standing alone, by name: "σ = 1.2" as "sigma = 1.2". The letters of a Greek word
+ * are left, for text.ts to leave out. Δ and Ω are said as they are, "delta t"; other capitals as
+ * capitals, which are other quantities than their small letters.
+ */
+export function nameGreek(text: string): string {
+  return text.replace(LONE_GREEK, (letter: string, at: number, whole: string) => {
+    // "20 μs": the prefix micro, which has a sign of its own.
+    if (letter === 'μ' && /^[smgLlAVWF](?![\p{L}\p{N}])/u.test(whole.slice(at + 1)) && /[\d\s]$/.test(whole.slice(0, at))) return 'µ'
+    const name = GREEK_NAMES[letter.toLowerCase()]
+    if (name === undefined) return letter
+    const isCapital = letter !== letter.toLowerCase() && !'ΔΩ'.includes(letter)
+    const isJoined = (beside: string) => /[\p{L}\p{N}]/u.test(beside)
+    return `${isJoined(whole.charAt(at - 1)) ? ' ' : ''}${isCapital ? 'capital ' : ''}${name}${isJoined(whole.charAt(at + 1)) ? ' ' : ''}`
+  })
+}
+
+/** A lone "a" as the letter: the voice reads it as the article, and "eh" as the letter. In a path it is a folder's name. */
+const spellA = (text: string) => text.replace(/(?<![\w'/-])[aA](?![\w'/])/g, 'eh')
+
 /** A code span: its operators as words, `run()` as "run", a variable `a` as the letter. In English, in every sentence. */
 export function sayCode(code: string): string {
   return code
     .trim()
-    .replace(/(?<![\w'-])a(?![\w'])/g, 'eh')
+    .replace(/(?<![\w'/-])a(?![\w'/])/g, 'eh')
     .replace(/^([\w.$]+)\(\)$/, '$1')
+    // awk's and the shell's "$1" is a field or an argument, not a price.
+    .replace(/\$(?=\d(?!\d|[.,]\d))/g, 'dollar ')
     // `claude plugin test .`: a lone dot is "this folder", not a full stop.
     .replace(/(^|\s)\.(?=\s|$)/g, '$1dot')
     .replace(/\s*(?:===|==)\s*/g, ' equals ')
@@ -89,15 +118,28 @@ export function sayMath(tex: string): string {
       .replace(/\\sqrt\{([^{}]*)\}/g, ' the square root of $1 ')
   }
   text = text
+    // What bars hold: a norm, an absolute value. A bar alone is "given", as in P(A|B), and so
+    // are two with a bracket opened or closed between them: P(A|B) = P(B|A).
+    .replace(/\\\|([^|]+)\\\||\|\|([^|]+)\|\|/g, (_, tex?: string, bars?: string) => ` the norm of ${tex ?? bars} `)
+    .replace(/\|((?:[^|()[\]{}]|\([^|()]*\)|\[[^|[\]]*\]|\{[^|{}]*\})+)\|/g, ' the absolute value of $1 ')
+    .replace(/\|+/g, ' given ')
+    // A power of what brackets hold: without them, "a minus b squared" squares b alone.
+    .replace(/\)\s*\^\{?2\}?(?![\w{])/g, '), all squared ')
+    .replace(/\)\s*\^\{?3\}?(?![\w{])/g, '), all cubed ')
+    .replace(/\)\s*\^(?:\{([^{}]*)\}|(\\[A-Za-z]+|\w))/g, (_, group?: string, one?: string) => `), all to the ${group ?? one} `)
+    // "2(x + 1)" is a product, "f_1(x)" a function's value.
+    .replace(/(?<![\w.])(\d+(?:\.\d+)?)\s*\(/g, '$1 times (')
+    .replace(/(_(?:\{[^{}]*\}|\\[A-Za-z]+|\w))\s*\(([^()]*)\)/g, '$1 of $2 ')
     .replace(/\\(sum|prod|int)_\{?([^{}^]*?)\}?\^\{?([^{}\s]*)\}?/g, (_, op: string, from: string, to: string) => ` the ${bigName(op)} from ${from} to ${to} of `)
     .replace(/\\(sum|prod|int)\b/g, (_, op: string) => ` the ${bigName(op)} of `)
     .replace(/\^\{?2\}?(?![\w{])/g, ' squared ')
     .replace(/\^\{?3\}?(?![\w{])/g, ' cubed ')
     .replace(/\^\{?\\top\}?/g, ' transpose ')
-    .replace(/\^\{([^{}]*)\}|\^(\\?\w)/g, (_, group?: string, one?: string) => ` to the ${group ?? one} `)
-    .replace(/_\{([^{}]*)\}|_(\\?\w)/g, (_, group?: string, one?: string) => ` ${group ?? one} `)
+    .replace(/\^\{?\\circ(?![A-Za-z])\}?/g, ' degrees ')
+    .replace(/\^\{([^{}]*)\}|\^(\\[A-Za-z]+|\w)/g, (_, group?: string, one?: string) => ` to the ${group ?? one} `)
+    .replace(/_\{([^{}]*)\}|_(\\[A-Za-z]+|\w)/g, (_, group?: string, one?: string) => ` ${group ?? one} `)
     .replace(/\\([A-Za-z]+)/g, (_, name: string) => ` ${TEX_WORDS[name] ?? name} `)
-    .replace(/([A-Za-z])\s*\(([^()]*)\)/g, '$1 of $2 ')
+    .replace(/(?<![A-Za-z])([A-Za-z]+)\s*\(([^()]*)\)/g, (_, word: string, inside: string) => `${word} ${BEFORE_BRACKET.test(word) ? '' : 'of '}${inside} `)
     .replace(/<=|≤/g, ' is at most ')
     .replace(/>=|≥/g, ' is at least ')
     .replace(/!=|≠/g, ' is not equal to ')
@@ -111,12 +153,18 @@ export function sayMath(tex: string): string {
     .replace(/(^|[^\w])-|(?<=\w\s*)-/g, '$1 minus ')
     .replace(/\*/g, ' times ')
     .replace(/\//g, ' over ')
-    .replace(/[{}()[\]|]/g, ' ')
+    .replace(/[{}()[\]]/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/\s+,/g, ',')
     .trim()
-  // A lone "a" is read as the article; "eh" is read as the letter.
-  return text.replace(/(?<![\w'])a(?![\w'])/g, 'eh')
+  return spellA(text)
 }
+
+/** Words of `sayMath`'s own that a bracket may follow; any other word before one is a function: "f of x", "log of n". */
+const BEFORE_BRACKET = /^(?:over|times|of|given|to|from|the|all|squared|cubed|transpose|in|most|least|approximately|as|by|minus|union|with|exists|on)$/
+
+/** The powers written in text, "n^2" and "n^3". */
+const sayPowers = (text: string) => text.replace(/\^2\b/g, ' squared').replace(/\^3\b/g, ' cubed')
 
 function bigName(op: string): string {
   return op === 'sum' ? 'sum' : op === 'prod' ? 'product' : 'integral'
@@ -130,16 +178,63 @@ function isLong(name: string): boolean {
   return parts.length > 3 || name.length > 24
 }
 
+/** A token with a slash in it: a path, or words and numbers with a slash between them. */
+const SLASHED = /(?<![\p{L}\p{M}\p{N}_$:/])[~.@$\p{L}\p{M}\p{N}_-]*\/(?:[\p{L}\p{M}\p{N}_$.@~+/-]*[\p{L}\p{M}\p{N}_@~+/-])?/gu
+
+const FILE_NAME = new RegExp(`\\.(?:${EXTENSIONS})$`, 'i')
+
+/** A path's folders and its last name. */
+function partsOfPath(path: string): string[] {
+  return path.split('/').filter(part => part !== '' && part !== '.')
+}
+
+/** Paths to different files of the same name, each with how many of its last parts tell it from the others. */
+export type Twins = ReadonlyMap<string, number>
+
+/**
+ * The files of a reply that share a name: "src/web/index.ts" and "src/api/index.ts" are both
+ * "index dot ts", so each is said with the folder that tells it apart, "web index dot ts".
+ */
+export function twinsOf(text: string): Twins {
+  const byName = new Map<string, Set<string>>()
+  for (const [token] of text.replace(/\bhttps?:\/\/\S+/g, ' ').matchAll(SLASHED)) {
+    const parts = partsOfPath(token)
+    const name = parts[parts.length - 1] ?? ''
+    if (parts.length < 2 || !FILE_NAME.test(name)) continue
+    byName.set(name, (byName.get(name) ?? new Set()).add(parts.join('/')))
+  }
+  const twins = new Map<string, number>()
+  for (const paths of byName.values()) {
+    for (const path of paths) {
+      // "web/index.ts" and "src/web/index.ts" are one file, written short and in full.
+      const others = [...paths].filter(other => other !== path && !other.endsWith(`/${path}`) && !path.endsWith(`/${other}`))
+      const parts = path.split('/')
+      let told = 1
+      while (told < parts.length && others.some(other => `/${other}`.endsWith(`/${parts.slice(-told).join('/')}`))) told += 1
+      if (told > 1) twins.set(path, told)
+    }
+  }
+  return twins
+}
+
 /**
  * A token with a slash: a path read as its last name (a file name is then read by the file rule;
- * a long folder name becomes "the folder"), or two words said together ("read/write").
+ * a long folder name becomes "the folder"), or words said together ("read/write"). Where it may
+ * be either, all of it is said: a word too many is heard, one left out is not missed.
  */
-function sayPath(token: string, at: number, whole: string, w: Words): string {
-  const segments = token.split('/').filter(s => s !== '')
+function sayPath(token: string, at: number, whole: string, w: Words, twins: Twins): string {
+  const segments = partsOfPath(token)
   const last = segments[segments.length - 1] ?? ''
-  // "km/h" is a unit, said with the number before it.
-  if (/^\d+\/\d+$/.test(token) || w.units[token] !== undefined) return token
-  const isFile = new RegExp(`\\.(?:${EXTENSIONS})$`, 'i').test(last)
+  // "km/h" is a unit, said with the number before it; "4.5/5" and "10/20/30" are numbers.
+  if (/^[\d.]+(?:\/[\d.]+)+$/.test(token) || w.units[token] !== undefined) return token
+  // "0.5 µm/s", "r²/h": quantities, left for the voice.
+  if (/[µμÅ°\p{No}]/u.test(token)) return token
+  const isFile = FILE_NAME.test(last)
+  // "NW/2026/014", "TCP/UDP/IP", "red/green/blue": a reference, or a choice of three.
+  if (!isFile && /^[A-Z\d]+(?:[/-][A-Z\d]+)+$/.test(token)) return segments.join(' ').replace(/(?<=\d)-(?=\d)/g, ' ')
+  if (!isFile && /^[\p{L}\p{M}]+(?:\/[\p{L}\p{M}]+){2}$/u.test(token)) return segments.join(' ')
+  const told = twins.get(segments.join('/'))
+  if (told !== undefined && !isLong(last.replace(FILE_NAME, ''))) return segments.slice(-told).join(' ')
   const isPath =
     /^(?:~|\.{1,2}|@)?\//.test(token) ||
     token.startsWith('~') ||
@@ -157,7 +252,120 @@ function sayPath(token: string, at: number, whole: string, w: Words): string {
  * sentence's own rules ("reader point ts, ligne 42"), where any other code is said in English.
  */
 export function isFileLike(code: string): boolean {
-  return /[\\/]/.test(code) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim())
+  return /[\\/]/.test(code) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim()) || HASH_ALONE.test(code.trim())
+}
+
+/** A commit's hash: seven hexadecimal digits or more, letters and figures both. */
+const HASH = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g
+const HASH_ALONE = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}$/
+
+/**
+ * A commit's hash in a sentence. It says nothing to a listener, so it is left out where the
+ * sentence stands without it: after "commit", in parentheses, or before a title, as a list of
+ * commits writes it. Elsewhere, and where a sentence names two, its first four characters are
+ * said, which is how people tell commits apart.
+ */
+function sayHash(hash: string, before: string, after: string, isOnly: boolean, w: Words): string {
+  const isNamed = isOnly && /\bcommits?\s+$/i.test(before)
+  const isAside = /[([]\s*$/.test(before) && /^\s*[)\]]/.test(after)
+  const isBeforeTitle = before.trim() === '' && /^\s*[:–—-]?\s+\p{Lu}/u.test(after)
+  if (isNamed || isAside || isBeforeTitle) return ''
+  return [...hash.slice(0, 4)].map(c => (c === 'a' ? (w.letterA ?? 'A') : c.toUpperCase())).join(' ')
+}
+
+/** An amount as written: "1,250,000", "1.4", "20". */
+const AMOUNT = String.raw`\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?(?![\d])|\d+(?:[.,]\d+)?`
+const SCALE_MARK = 'k|mm|mn|m|bn|b|tn|t'
+const SCALE_MARKS: Record<string, Scale> = { k: 'K', m: 'M', mm: 'M', mn: 'M', b: 'B', bn: 'B', t: 'T', tn: 'T' }
+/** What an amount is for: "/month", "/user/month". */
+const PER = String.raw`(?<per>(?:\/\p{L}+)*)`
+const MONEY_RULES = new Map<Spoken, RegExp>()
+
+/** The parts of an amount of money, as `moneyRule` and `SIGN_LAST` name them. */
+type Money = {
+  /** "US" or "R", before the $. */
+  sign?: string
+  amount: string
+  /** The scale of a range's first amount, "$500K-1M". */
+  first?: string
+  /** A range's last amount. */
+  to?: string
+  /** The scale, by its letter or by its word: "$2M", "$2 millones". */
+  mark?: string
+  scaleWord?: string
+  /** The currency, where it is written: "$50.000 COP". */
+  named?: string
+  per: string
+}
+
+/** An amount in dollars, or a range of them, with its scale and its currency where they are written: "$1.4M", "$5-10", "$2 millones", "$50.000 COP". */
+function moneyRule(language: Spoken): RegExp {
+  let rule = MONEY_RULES.get(language)
+  if (rule === undefined) {
+    const scales = [...new Set(Object.values(WORDS[language].scales).flat())].sort((a, b) => b.length - a.length).join('|')
+    // "$5 real money" is dollars: "real" names a currency in Portuguese alone.
+    const reais = language === 'pt' ? '|re(?:al|ais)' : ''
+    rule = new RegExp(
+      String.raw`(?<![\p{L}$])(?<sign>US|R)?\$\s?(?<amount>${AMOUNT})(?:(?<first>${SCALE_MARK})?[-–](?:(?:US|R)?\$)?(?<to>${AMOUNT}))?` +
+        String.raw`(?:(?<mark>${SCALE_MARK})(?![\p{L}\p{N}])|\s(?<scaleWord>${scales})(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d)` +
+        String.raw`(?:\s(?:(?:de|di)\s)?(?<named>USD|COP|MXN|ARS|CLP|UYU|pesos?|dollars?|d[oó]lar(?:es)?|dollar[oi]${reais})(?![\p{L}\p{N}]))?${PER}`,
+      'giu',
+    )
+    MONEY_RULES.set(language, rule)
+  }
+  return rule
+}
+
+/** An amount with its sign after it, as French, German and Spanish write it: "60 $/an", "5-10 $", "1,4 M$". */
+const SIGN_LAST = new RegExp(String.raw`(?<![\p{L}\p{N}$.,/-])(?<amount>${AMOUNT})(?:[-–](?<to>${AMOUNT}))?\s?(?<mark>${SCALE_MARK})?\s?\$(?![\p{L}\p{N}$({\\^_])${PER}`, 'giu')
+
+const PESO = ['peso', 'pesos'] as const
+const REAL = ['real', 'reais'] as const
+
+/**
+ * An amount in the marks of `language`, which its voice reads: "$3,000" is 3.000 in a French
+ * sentence, where a comma begins the decimals, and "$50.000 COP" is 50,000 in an English one.
+ */
+function inMarksOf(language: Spoken, amount: string, isDollar: boolean): string {
+  const [point, comma] = language === 'en' || language === 'hi' ? ['.', ','] : [',', '.']
+  // "$3.499": a price to the tenth of a cent, but where a dot marks the thousands.
+  const isPrice = isDollar && ['en', 'hi', 'fr'].includes(language) && /^\d+\.\d{3}$/.test(amount)
+  const [whole, decimals] = isPrice ? amount.split('.') as [string, string] : cutAmount(amount)
+  return `${whole.replace(/[.,]/g, comma)}${decimals === '' ? '' : `${point}${decimals}`}`
+}
+
+/** Money as a person says it: the amount, its scale, then the currency; "$" is a dollar unless pesos or reais are named. */
+function sayMoney(language: Spoken, { sign, amount, first, to, mark, scaleWord, named, per }: Money): string {
+  const w = WORDS[language]
+  const scaleOf = (letters: string | undefined) => (letters === undefined ? undefined : SCALE_MARKS[letters.toLowerCase()])
+  const largeOf = (scale: Scale | undefined, count: string) => (scale === undefined ? '' : w.scales[scale][w.isPlural(count) ? 1 : 0])
+  const currency = /^(?:COP|MXN|ARS|CLP|UYU|pesos?)$/i.test(named ?? '') ? PESO : sign?.toUpperCase() === 'R' || /^re(?:al|ais)$/i.test(named ?? '') ? REAL : w.dollar
+  const figure = (written: string) => inMarksOf(language, written, currency === w.dollar)
+  const scale = scaleOf(mark)
+  const large = scaleWord ?? largeOf(scale, to ?? amount)
+  // "20 mil dólares", but "1,4 millones de dólares".
+  const isThousand = scale === 'K' || w.scales.K.some(word => word === large.toLowerCase())
+  // "$1K" is "mille dollars", without the "1" that only English says.
+  const isBare = isThousand && amount === '1' && to === undefined && language !== 'en' && language !== 'hi'
+  // "$500K-1M" says both scales, "$5K-10K" the one they share.
+  const early = first === undefined || scaleOf(first) === scale ? '' : largeOf(scaleOf(first), amount)
+  const range = to === undefined ? [] : [early, w.to, figure(to)]
+  const isSeveral = large !== '' || to !== undefined || w.isPlural(amount)
+  const uses = per.split('/').slice(1).map(use => `${w.per} ${w.units[use]?.[0] ?? use}`)
+  return [isBare ? '' : figure(amount), ...range, large, large === '' || isThousand ? '' : w.of, currency[isSeveral ? 1 : 0], ...uses].filter(word => word !== '').join(' ')
+}
+
+/**
+ * A date written with slashes, in words; undefined where the order of day and month cannot be
+ * told: in English "03/04/2027" is March in one country and April in another. Every other
+ * language read writes the day first.
+ */
+function sayDate(first: string, second: string, year: string, before: string, language: Spoken): string | undefined {
+  const [a, b] = [Number(first), Number(second)]
+  const isDayFirst = b > 12 ? false : a > 12 || a === b || language !== 'en'
+  const [day, month] = isDayFirst ? [a, b] : [b, a]
+  if (day < 1 || day > 31 || month < 1 || month > 12 || (language === 'en' && !isDayFirst && b <= 12)) return undefined
+  return WORDS[language].date(day, month, year, before)
 }
 
 // English words held aside in a sentence of another language: each stands in the text as one
@@ -165,9 +373,12 @@ export function isFileLike(code: string): boolean {
 const FIRST_HELD = 0xe000
 const HELD = /[\ue000-\uf8ff]/g
 
-/** Holds `words`, English, aside in `held`, and gives the character that stands for them. */
+/** `text` with what is held aside in it said again. */
+const opened = (text: string, held: readonly string[]) => text.replace(HELD, mark => held[mark.charCodeAt(0) - FIRST_HELD] ?? '')
+
+/** Holds `words`, English, aside in `held`, and gives the character that stands for them; words held already are held with them. */
 export function hold(held: string[], words: string): string {
-  held.push(words)
+  held.push(opened(words, held))
   return String.fromCharCode(FIRST_HELD + held.length - 1)
 }
 
@@ -184,7 +395,7 @@ function release(text: string, held: readonly string[]): Said {
   for (const token of text.split(' ')) {
     const from = words.length
     // A mark beside what was held stays with its first or last word: "(x squared)," is two words.
-    const full = token.replace(HELD, mark => held[mark.charCodeAt(0) - FIRST_HELD] ?? '')
+    const full = opened(token, held)
     words.push(...full.split(/\s+/).filter(word => word !== ''))
     if (full === token || words.length === from) continue
     const last = english[english.length - 1]
@@ -197,9 +408,10 @@ function release(text: string, held: readonly string[]): Said {
 /**
  * An equation written without $: terms joined by operators, each operator with a space on both
  * sides ("v = d / t", "x + y > 2"), so "120/2", "a->b", "x=>y" and "Array<string>" are not. A
- * term is a number or a name, either with a power ("x^2"), a minus before it allowed.
+ * term is a number or a name, either with a power ("x^2"), or a number of an unknown ("2x"), a
+ * minus before it allowed.
  */
-const TERM = String.raw`(?:[-−]\s?)?(?:\d+(?:\.\d+)?|[A-Za-z][A-Za-z0-9]*)(?:\^\d+)?`
+const TERM = String.raw`(?:[-−]\s?)?(?:\d+(?:\.\d+)?[xyzn]?|[A-Za-z][A-Za-z0-9]*)(?:\^\d+)?`
 const OPERATOR = String.raw`\s+(?:==|!=|<=|>=|[=≠≤≥<>≈+\-−*×÷/])\s+`
 const EQUATION = new RegExp(String.raw`(?<![\w.^$\\/-])${TERM}(?:${OPERATOR}${TERM})+(?![\w^/])`, 'g')
 /** What makes terms an equation: a relation between them. */
@@ -238,7 +450,7 @@ function unitRule(language: Spoken): RegExp {
   let rule = UNIT_RULES.get(language)
   if (rule === undefined) {
     const names = Object.keys(WORDS[language].units).sort((a, b) => b.length - a.length).join('|')
-    rule = new RegExp(`(?<![\\w.])(\\d+(?:\\.\\d+)?)(\\s?)(${names})\\b`, 'g')
+    rule = new RegExp(`(?<![\\w.,])(\\d+(?:[.,]\\d+)*)(\\s?)(${names})\\b`, 'g')
     UNIT_RULES.set(language, rule)
   }
   return rule
@@ -246,17 +458,36 @@ function unitRule(language: Spoken): RegExp {
 
 /**
  * A sentence's text, made easy to say in the language it is read in. `held` is the English
- * already held aside in `text`, by `hold`: code names, by text.ts.
+ * already held aside in `text`, by `hold`: code names, by text.ts. `twins` are the files of the
+ * whole reply that share a name.
  */
-export function say(text: string, language: Spoken = 'en', held: string[] = []): Said {
+export function say(text: string, language: Spoken = 'en', held: string[] = [], twins: Twins = twinsOf(text)): Said {
   const w = WORDS[language]
   const several = (count: string, unit: readonly [string, string]) => unit[w.isPlural(count) ? 1 : 0]
-  // An equation is English: said as it is in an English sentence, held aside in another.
-  const equation = (words: string) => (language === 'en' ? words : hold(held, words))
+  // An equation is English, and said already: held aside, so no rule below reads "2x" in it as "2 times".
+  const equation = (words: string) => hold(held, words)
+  const isOnlyHash = (text.match(HASH) ?? []).length === 1
   let said = text
     .replace(/\p{Extended_Pictographic}️?/gu, ' ')
-    // Inline maths, before anything else reads its marks: $ then no space ... no space then $.
-    .replace(/\$(?=\S)([^$\n]*?\S)\$(?!\d)/g, (_, tex: string) => ` ${equation(sayMath(tex))} `)
+    // "p < .05": the voice does not say a point with no figure before it.
+    .replace(/(?<=^|[\s(=<>≤≥≈~±+–-])\.(?=\d+(?![\p{L}\p{N}_]|\.\d))/gu, '0.')
+    // Inline maths, before anything else reads its marks: $ then no space ... no space then $. A
+    // command, a power or an index may stand against a word: "CO$_2$", "25$^\circ$C", "3$\times$4".
+    // Any other $ after a letter or a digit is an amount's ("R$ 5", "5$/an"), and one before a
+    // capital or after a slash is the shell's: "$HOME/$USER".
+    .replace(/\$(\\[A-Za-z]+)\$|\$(?=[\\^_{])([^$\n]*?[^$\s/:=])\$(?![\d{])|(?<![\p{L}\p{N}])\$(?=[^\s/])([^$\n]*?[^$\s/:=])\$(?![\dA-Z_{])/gu, (_, command?: string, against?: string, apart?: string) =>
+      ` ${equation(sayMath(command ?? against ?? apart ?? ''))} `,
+    )
+    // "3 × $450": a product, not the two sides of a screen.
+    .replace(/(\d)\s*[x×]\s*(?=(?:US|R)?\$\s?\d)|(\$\s?\d[\d.,]*)\s*[x×]\s*(?=\d)/g, (_, count?: string, price?: string) => `${count ?? price} ${w.times} `)
+    .replace(moneyRule(language), (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
+    .replace(SIGN_LAST, (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
+    .replace(/(?<![\w/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\w/])/g, (date: string, first: string, second: string, year: string, at: number, whole: string) =>
+      sayDate(first, second, year, whole.slice(0, at), language) ?? date,
+    )
+    .replace(/(?<![\w/.])(\d{4})\/(\d{2})\/(\d{2})(?![\w/])/g, '$1-$2-$3')
+    // "(a - b)^2" outside $: the power is of what the brackets hold.
+    .replace(/(?<![\w)])\([^()]{1,40}\)\^[23]\b/g, (power: string) => equation(sayMath(power)))
     // An equation written without $, before the path rule reads its slashes. A last number with
     // a unit after it stays in the sentence, said with its unit in the sentence's language.
     .replace(EQUATION, (terms: string, at: number, whole: string) => {
@@ -267,14 +498,16 @@ export function say(text: string, language: Spoken = 'en', held: string[] = []):
       const kept = isUnitAfter ? last[2] : ''
       return `${equation(sayMath(maths.replace(/−/g, '-')))}${kept === '' ? '' : ` ${kept}`}`
     })
-    // Identifiers and commit hashes say nothing to a listener.
+    // An identifier says nothing to a listener.
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
-    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, '')
+    .replace(HASH, (hash: string, at: number, whole: string) => sayHash(hash, whole.slice(0, at), whole.slice(at + hash.length), isOnlyHash, w))
+    .replace(/(^|\s)[([]\s*[)\]]/g, '$1')
     // reader.ts:42, reader.ts:42-48: the file, then its line.
     .replace(new RegExp(`(\\S*\\.(?:${EXTENSIONS})):(\\d+)(?:[-–](\\d+))?(?::\\d+)?\\b`, 'g'), (_, file: string, from: string, to?: string) =>
       to === undefined ? `${file}, ${w.line} ${from}` : `${file}, ${w.lines} ${from} ${w.to} ${to}`,
     )
-    .replace(/(?<![\w:/])[~.@\w-]*\/(?:[\w.@~+/-]*[\w@~+/-])?/g, (token: string, at: number, whole: string) => sayPath(token, at, whole, w))
+    // A folder named "a" is the letter, not the article.
+    .replace(SLASHED, (token: string, at: number, whole: string) => sayPath(token, at, whole, w, twins).replace(/(?<![\w'-])a(?![\w'-])/g, w.letterA ?? 'a'))
     // A file name: "register dot tsx"; one too long to say: "the TypeScript file".
     .replace(
       new RegExp(`(?<![\\w.])(\\.?)([\\w-]+(?:\\.[\\w-]+)*)\\.(${EXTENSIONS})\\b(?!\\.\\w)`, 'gi'),
@@ -284,7 +517,8 @@ export function say(text: string, language: Spoken = 'en', held: string[] = []):
         return stood ?? `${dot === '.' ? `${w.dot} ` : ''}${name.replace(/\./g, ` ${w.dot} `)} ${w.dot} ${ext}`
       },
     )
-    .replace(/(?<![\w.])\.([A-Za-z][\w-]{2,})\b/g, `${w.dot} $1`)
+    // ".gitignore", "a .js file".
+    .replace(/(?<![\w.])\.([A-Za-z][\w-]*)\b/g, `${w.dot} $1`)
     .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (date: string, year: string, month: string, day: string, at: number, whole: string) =>
       Number(day) >= 1 && Number(day) <= 31 ? (w.date(Number(day), Number(month), year, whole.slice(0, at)) ?? date) : date,
     )
@@ -292,19 +526,20 @@ export function say(text: string, language: Spoken = 'en', held: string[] = []):
     .replace(/\b(\d+(?:\.\d+)?)e([-+]?)(\d+)\b/g, (_, base: string, sign: string, power: string) =>
       equation(`${base} times 10 to the ${sign === '-' ? 'minus ' : ''}${power}`),
     )
-    .replace(/\bO\(([^()]{1,30})\)/g, (_, inside: string) => equation(`big O of ${inside.replace(/\^2\b/, ' squared')}`))
-    .replace(/(\w+)\^2\b/g, (_, base: string) => equation(`${base} squared`))
-    .replace(/(\w+)\^3\b/g, (_, base: string) => equation(`${base} cubed`))
-    .replace(/(?<![\w.])(\d+(?:\.\d+)?)(?:\s*[–—]\s*|-)(\d+(?:\.\d+)?)(?![\w.-])/g, `$1 ${w.to} $2`)
-    .replace(/(\d)\s*[x×]\s*(\d)/g, `$1 ${w.by} $2`)
-    .replace(/(\d(?:\.\d+)?)\s*[x×](?!\w)/g, `$1 ${w.times}`)
+    .replace(/\bO\(([^()]{1,30})\)/g, (_, inside: string) => equation(`big O of ${spellA(sayPowers(inside))}`))
+    .replace(/\w+\^[23]\b/g, (power: string) => equation(spellA(sayPowers(power))))
+    // Not "CVE-2024-12345", a reference, nor "2026-11", a month.
+    .replace(/(?<![\w.-])(?!\d{4}-(?:0[1-9]|1[0-2])(?!\d))(\d+(?:\.\d+)?)(?:\s*[–—]\s*|-)(\d+(?:\.\d+)?)(?![\w-]|\.\w)/g, `$1 ${w.to} $2`)
+    // Not "0x1F", a number in hexadecimal.
+    .replace(/(?!(?<![\d.])0x)(\d)\s*[x×]\s*(\d)/g, `$1 ${w.by} $2`)
+    // "2x faster", not "2x + 1".
+    .replace(/(\d(?:\.\d+)?)\s*[x×](?!\w|\^|\s+[+=−-]\s+(?:\d|\(|[A-Za-z]\b))/g, `$1 ${w.times}`)
     .replace(unitRule(language), (whole: string, count: string, space: string, unit: string) => {
       // "the 1990s", "the 80s": a decade, not seconds.
       if (w.hasDecades && unit === 's' && space === '' && /0$/.test(count) && !count.includes('.')) return whole
       const named = w.units[unit]
       return named === undefined ? whole : `${count} ${several(count, named)}`
     })
-    .replace(/\$(\d+(?:[.,]\d+)?)\b/g, (_, amount: string) => `${amount} ${several(amount, w.dollar)}`)
   // A replacement that is a string holds no "$1" of its own: a function gives it as it is.
   for (const [short, full] of w.short) said = said.replace(short, typeof full === 'string' ? () => full : full)
   said = said
@@ -313,11 +548,11 @@ export function say(text: string, language: Spoken = 'en', held: string[] = []):
     .replace(/~(?=\d)/g, `${w.about} `)
     // An aside in parentheses is said between commas: the voice pauses at a comma, not a bracket.
     .replace(/(^|\s)\(([^()]{1,100})\)/g, '$1, $2,')
-  return release(
+  const released = release(
     // A capital A after the first word is a letter, not the article: "Let A be".
     (w.letterA === undefined ? said : said.replace(/(?<=[^\s.?!:]\s+)A(?=$|[\s,;:.?!)])/g, w.letterA))
       // A mark goes back against its word; one that begins an operator (!=) does not.
-      .replace(/\s+([,.;:!?])(?!=)/g, '$1')
+      .replace(/\s+([,;:!?]|\.(?![\p{L}\p{N}]))(?!=)/gu, '$1')
       .replace(/([,;:])(?:\s*[,;:])+/g, '$1')
       .replace(/,(?=[.!?])/g, '')
       .replace(/^[\s,;:]+/, '')
@@ -325,9 +560,11 @@ export function say(text: string, language: Spoken = 'en', held: string[] = []):
       .trim(),
     held,
   )
+  // In an English sentence all of it is English: nothing to tell apart.
+  return language === 'en' ? { speech: released.speech, english: [] } : released
 }
 
 /** What a sentence says, without which of its words are English. */
-export function sayable(text: string, language: Spoken = 'en'): string {
-  return say(text, language).speech
+export function sayable(text: string, language: Spoken = 'en', twins?: Twins): string {
+  return say(text, language, [], twins).speech
 }

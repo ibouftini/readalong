@@ -5,9 +5,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderSurface, TextProps } from 'claude-code'
 
 import { iconSvg } from './icons'
-import { applyMicPause, setVoice } from './reader'
-import { COLORS, colorHex, colorSetting, hexColor, inkOn, isFollow, isHighlight, isUnread, isView, VOICES, voiceName } from './state'
-import type { Follow, Highlight, Settings, Unread, View } from './state'
+import { applyMicPause, hearChime, setVoice } from './reader'
+import { COLORS, colorHex, colorSetting, hexColor, inkOn, isChime, isFollow, isHighlight, isUnread, isView, VOICES, voiceName } from './state'
+import type { Chime, Follow, Highlight, Settings, Unread, View } from './state'
 
 type $ = EngineInterface
 type UI = ReturnType<EngineInterface['ui']['resolve']>
@@ -15,8 +15,10 @@ type UI = ReturnType<EngineInterface['ui']['resolve']>
 // The engine reads each file's state values off its source, so each file names its own.
 const pickedSpeed = atom({ plugin: 'readalong', key: 'speed' } as const, null)
 const autoReadState = atom({ plugin: 'readalong', key: 'autoRead' } as const, null)
-const chimeState = atom({ plugin: 'readalong', key: 'chime' } as const, null)
+const chimeState = atom({ plugin: 'readalong', key: 'chimeSound' } as const, null)
 const micPauseState = atom({ plugin: 'readalong', key: 'micPause' } as const, null)
+const cuesState = atom({ plugin: 'readalong', key: 'cues' } as const, null)
+const lettersState = atom({ plugin: 'readalong', key: 'letters' } as const, null)
 const highlightState = atom({ plugin: 'readalong', key: 'highlight' } as const, null)
 const highlightColorState = atom({ plugin: 'readalong', key: 'highlightColor' } as const, null)
 const followState = atom({ plugin: 'readalong', key: 'follow' } as const, null)
@@ -30,8 +32,10 @@ type Kept = { value?: unknown; configured?: unknown } | undefined
 /** What is in force: each setting as last picked, or as configured where none was picked. */
 export type Now = {
   autoRead: boolean
-  chime: boolean
+  chime: Chime
   micPause: boolean
+  cues: boolean
+  letters: boolean
   highlight: Highlight
   color: string
   follow: Follow
@@ -46,6 +50,8 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
     autoRead: (await read($, autoReadState)) ?? s.autoRead,
     chime: (await read($, chimeState)) ?? s.chime,
     micPause: (await read($, micPauseState)) ?? s.micPause,
+    cues: (await read($, cuesState)) ?? s.cues,
+    letters: (await read($, lettersState)) ?? s.letters,
     highlight: (await read($, highlightState)) ?? s.highlight,
     color: (await read($, highlightColorState)) ?? s.highlightColor,
     follow: (await read($, followState)) ?? s.follow,
@@ -56,11 +62,13 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
   }
 }
 
-/** At a session's start: the settings as last picked, each unless its configured value changed since. */
+/** At a session's start, and after /clear, /resume and /branch, which empty the session's state: the settings as last picked, each unless its configured value changed since. */
 export async function restorePicks($: $, s: Settings) {
   const autoRead = (await $.store.get('autoRead')) as Kept
-  const chime = (await $.store.get('chime')) as Kept
+  const chime = await chimePick($, s)
   const micPause = (await $.store.get('micPause')) as Kept
+  const cues = await cuesPick($, s)
+  const letters = await lettersPick($, s)
   const highlight = (await $.store.get('highlight')) as Kept
   const color = (await $.store.get('highlightColor')) as Kept
   const follow = (await $.store.get('follow')) as Kept
@@ -68,8 +76,10 @@ export async function restorePicks($: $, s: Settings) {
   const view = (await $.store.get('view')) as Kept
   const voice = (await $.store.get('voice')) as Kept
   await update($, autoReadState, () => (typeof autoRead?.value === 'boolean' && autoRead.configured === s.autoRead ? autoRead.value : null))
-  await update($, chimeState, () => (typeof chime?.value === 'boolean' && chime.configured === s.chime ? chime.value : null))
+  await update($, chimeState, () => chime)
   await update($, micPauseState, () => (typeof micPause?.value === 'boolean' && micPause.configured === s.micPause ? micPause.value : null))
+  await update($, cuesState, () => cues)
+  await update($, lettersState, () => letters)
   await update($, highlightState, () => (isHighlight(highlight?.value) && highlight.configured === s.highlight ? highlight.value : null))
   await update($, highlightColorState, () => {
     const kept = colorSetting(color?.value)
@@ -88,28 +98,61 @@ export async function restorePicks($: $, s: Settings) {
  * draws from as it stood when the session started, so a pick applied only once the session was
  * reopened; the copy is brought up to date here, for the menu.
  */
-export async function autoReadNow($: $, s: Settings): Promise<{ isOn: boolean; isChiming: boolean; voice: string; speed: number }> {
-  const autoReadPick = await keptPick($, 'autoRead', s.autoRead)
-  const chimePick = await keptPick($, 'chime', s.chime)
+export async function autoReadNow($: $, s: Settings): Promise<{ isOn: boolean; chime: Chime; voice: string; speed: number; cues: boolean }> {
+  const kept = (await $.store.get('autoRead')) as Kept
+  const autoReadPick = typeof kept?.value === 'boolean' && kept.configured === s.autoRead ? kept.value : null
+  const chime = await chimePick($, s)
   if ((await read($, autoReadState)) !== autoReadPick) await update($, autoReadState, () => autoReadPick)
-  if ((await read($, chimeState)) !== chimePick) await update($, chimeState, () => chimePick)
+  if ((await read($, chimeState)) !== chime) await update($, chimeState, () => chime)
   return {
     isOn: autoReadPick ?? s.autoRead,
-    isChiming: chimePick ?? s.chime,
+    chime: chime ?? s.chime,
     voice: (await read($, voiceState)) ?? s.voice,
     speed: (await read($, pickedSpeed)) ?? s.speed,
+    cues: (await cuesPick($, s)) ?? s.cues,
   }
 }
 
-async function keptPick($: $, key: 'autoRead' | 'chime', configured: boolean): Promise<boolean | null> {
-  const kept = (await $.store.get(key)) as Kept
-  return typeof kept?.value === 'boolean' && kept.configured === configured ? kept.value : null
+/** Whether skipped parts are said, as last picked, from `$.store`; null where the configured value applies. */
+async function cuesPick($: $, s: Settings): Promise<boolean | null> {
+  const kept = (await $.store.get('cues')) as Kept
+  return typeof kept?.value === 'boolean' && kept.configured === s.cues ? kept.value : null
+}
+
+/** Whether the player's letters work at the prompt, as last picked, from `$.store`; null where the configured value applies. */
+async function lettersPick($: $, s: Settings): Promise<boolean | null> {
+  const kept = (await $.store.get('letters')) as Kept
+  return typeof kept?.value === 'boolean' && kept.configured === s.letters ? kept.value : null
+}
+
+/** Whether a player's letter sent alone from the prompt works the player: asked of `$.store` as each message is sent, as auto-read is as each turn ends. */
+export async function areLettersOn($: $, s: Settings): Promise<boolean> {
+  return (await lettersPick($, s)) ?? s.letters
+}
+
+/**
+ * The chime as last picked, from `$.store`; null where the configured one applies.
+ *
+ * Up to 0.2.3 there was one chime, on or off, kept and configured as `chime`. One turned off there
+ * stays off until a chime is picked, so an update never brings the sound back on someone who had
+ * silenced it. Picked in the menu, that is any of them; in `/config`, any but rise, which is the
+ * default there and cannot be told from nothing picked.
+ */
+async function chimePick($: $, s: Settings): Promise<Chime | null> {
+  const kept = (await $.store.get('chimeSound')) as Kept
+  if (isChime(kept?.value)) return kept.configured === s.chime ? kept.value : null
+  if (s.chime !== 'rise') return null
+  const former = (await $.store.get('chime')) as Kept
+  const wasOn = typeof former?.value === 'boolean' && former.configured === s.wasChimeOn ? former.value : s.wasChimeOn
+  return wasOn ? null : 'off'
 }
 
 export type Picks = {
   autoRead: (value: boolean) => Promise<void>
-  chime: (value: boolean) => Promise<void>
+  chime: (value: Chime) => Promise<void>
   micPause: (value: boolean) => Promise<void>
+  cues: (value: boolean) => Promise<void>
+  letters: (value: boolean) => Promise<void>
   highlight: (value: Highlight) => Promise<void>
   follow: (value: Follow) => Promise<void>
   unread: (value: Unread) => Promise<void>
@@ -128,14 +171,25 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
       await update($, autoReadState, () => value)
       await $.store.set('autoRead', { value, configured: s.autoRead })
     },
+    // A chime picked is heard at once, and again when pressed again, to tell them apart by ear.
     chime: async value => {
       await update($, chimeState, () => value)
-      await $.store.set('chime', { value, configured: s.chime })
+      await $.store.set('chimeSound', { value, configured: s.chime })
+      await hearChime($, s, value)
     },
     micPause: async value => {
       await update($, micPauseState, () => value)
       await $.store.set('micPause', { value, configured: s.micPause })
       await applyMicPause($, value)
+    },
+    // Said from the next reading on: the one under way goes on as it was made.
+    cues: async value => {
+      await update($, cuesState, () => value)
+      await $.store.set('cues', { value, configured: s.cues })
+    },
+    letters: async value => {
+      await update($, lettersState, () => value)
+      await $.store.set('letters', { value, configured: s.letters })
     },
     highlight,
     follow: async value => {
@@ -189,7 +243,12 @@ export const LIFT = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1
 /** How wide a control or a colour is in the editor, in `ch`: the box round a clear area, whatever the size of its text. */
 export const CONTROL_WIDTH = 4.2
 
-/** What a clear area holds: more unbreakable blanks than any box round one is wide. */
+// In the editor, how far a setting's name comes down, in lines, to stand level with the first line
+// of its buttons, or of its colour swatches, which are shorter. Measured there.
+const BUTTON_DROP = 0.24
+const SWATCH_DROP = 0.08
+
+/** What a clear area holds first: more unbreakable blanks than any box round one is wide. */
 const BLANKS = '\u00a0'.repeat(60)
 
 /**
@@ -200,10 +259,11 @@ const BLANKS = '\u00a0'.repeat(60)
  * over it, and a button holds plain text only, so whatever is drawn beneath it goes blank. A link
  * in Markdown is as clickable, by mouse and keyboard, and is never filled. Its text is
  * blanks, and it is a heading, whose taller line puts the link's underline below the row, out of sight.
- * The editor shows the link's address while the mouse rests on it, so the address is the name.
+ * The editor shows the link's address while the mouse rests on it, so the address is the name. The
+ * name is also in the link, after the blanks, where the box cuts it off: a screen reader says it.
  */
 export function clickArea({ Markdown }: UI, key: string, name: string, onPress: () => void): RenderElement {
-  return <Markdown key={key} text={`# [${BLANKS}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
+  return <Markdown key={key} text={`# [${BLANKS}${name.replace(/ /g, '\u00a0')}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
 }
 
 /**
@@ -285,6 +345,29 @@ export function settingsRows(
 ): { reading: RenderElement[]; looks: RenderElement[]; advanced: RenderElement[] } {
   const { Box, Button, Text, Input } = ui
 
+  /**
+   * A row's name, then its choices in a box of their own: where the reply or the panel is too
+   * narrow for them all, the rest go under the first choice, not under the name. The name stays
+   * by the first line of choices; `drop`, in lines, brings it level with them in the editor, whose
+   * buttons are taller than its text.
+   */
+  const named = (key: string, name: string, choices: RenderElement[], drop = BUTTON_DROP): RenderElement => (
+    <Box key={`row:${key}`} flexDirection="row" flexWrap="nowrap" alignItems={surface === 'desktop' ? 'center' : 'flex-start'} columnGap={1}>
+      <Box width={10} flexShrink={0} {...(surface === 'vscode' ? { paddingTop: drop } : {})}>
+        <Text dimColor>{name}</Text>
+      </Box>
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} flexGrow={1} flexShrink={1}>
+        {choices}
+      </Box>
+    </Box>
+  )
+
+  /**
+   * A choice's label: the one in force says so in words, as colour alone marks it to the eye. The
+   * editor draws the label itself in the button, so there it is the word alone.
+   */
+  const labelled = (word: string, isChosen: boolean) => (isChosen && surface !== 'vscode' ? `${word}, selected` : word)
+
   /** One row: its name, then a button per choice, the one in force marked. */
   const row = <T extends string | boolean>(
     key: string,
@@ -292,26 +375,24 @@ export function settingsRows(
     choices: ReadonlyArray<readonly [T, string]>,
     value: T,
     pick: (value: T) => Promise<void>,
-  ): RenderElement => (
-    <Box key={`row:${key}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-      <Box width={10} flexShrink={0}>
-        <Text dimColor>{name}</Text>
-      </Box>
-      {choices.map(([choice, word]) => {
+  ): RenderElement =>
+    named(
+      key,
+      name,
+      choices.map(([choice, word]) => {
         // The choice in force in Claude's orange, the rest dim. Every choice is built alike and
         // only its colour changes, so a press restyles the button in place instead of replacing
         // it, which shifted the panel's scroll; not bold, which would widen it and move the rest.
         const isChosen = choice === value
         return (
-          <Button key={`${key}:${word}`} label={word} dimColor={!isChosen} onPress={() => void pick(choice)}>
+          <Button key={`${key}:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void pick(choice)}>
             <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
               {word}
             </Text>
           </Button>
         )
-      })}
-    </Box>
-  )
+      }),
+    )
   const onOff = [
     [true, 'On'],
     [false, 'Off'],
@@ -340,36 +421,45 @@ export function settingsRows(
     ...Object.entries(COLORS).map(([name, hex]) => [name, name.charAt(0).toUpperCase() + name.slice(1), hex] as const),
     ...(Object.values(COLORS).some(hex => hex === nowHex) ? [] : [[nowHex, nowHex, nowHex] as const]),
   ]
-  const colorRow = (
-    <Box key="row:color" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
-      <Box width={10} flexShrink={0}>
-        <Text dimColor>Colour</Text>
-      </Box>
-      {swatches.map(([value, word, hex]) => {
-        const isChosen = hex === nowHex
-        return isEditor && !isPanel ? (
-          <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} width={CONTROL_WIDTH} height={1} flexShrink={0} overflow="hidden">
-            {clickArea(ui, `color:${word}`, word, () => void picks.color(value))}
-          </Box>
-        ) : (
-          <Button key={`color:${word}`} label={word} dimColor={!isChosen} onPress={() => void picks.color(value)}>
-            <Text backgroundColor={hex} color={isChosen ? inkOn(hex) : hex}>
-              {chip}
+  const colorRow = named(
+    'color',
+    'Colour',
+    swatches.map(([value, word, hex]) => {
+      const isChosen = hex === nowHex
+      return isEditor && !isPanel ? (
+        <Box key={`swatch:${word}`} backgroundColor={hex} borderStyle="round" borderColor={isChosen ? 'text' : 'background'} width={CONTROL_WIDTH} height={1} flexShrink={0} overflow="hidden">
+          {clickArea(ui, `color:${word}`, word, () => void picks.color(value))}
+        </Box>
+      ) : (
+        <Button key={`color:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void picks.color(value)}>
+          <Text backgroundColor={hex} color={isChosen ? inkOn(hex) : hex}>
+            {chip}
+          </Text>
+          {isEditor ? null : (
+            <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
+              {word}
             </Text>
-            {isEditor ? null : (
-              <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
-                {word}
-              </Text>
-            )}
-          </Button>
-        )
-      })}
-    </Box>
+          )}
+        </Button>
+      )
+    }),
+    isEditor && !isPanel ? SWATCH_DROP : BUTTON_DROP,
   )
 
   const reading = [
     row('autoRead', 'Auto-read', onOff, now.autoRead, picks.autoRead),
-    row('chime', 'Chime', onOff, now.chime, picks.chime),
+    row(
+      'chime',
+      'Chime',
+      [
+        ['rise', 'Rise'],
+        ['ripple', 'Ripple'],
+        ['chord', 'Chord'],
+        ['off', 'Off'],
+      ] as const,
+      now.chime,
+      picks.chime,
+    ),
     row('voice', 'Voice', voices, now.voice, picks.voice),
   ]
   const looks = [
@@ -472,6 +562,27 @@ export function settingsRows(
         ['Ignore', 'reads on, whatever is listening. Some apps, especially AI tools, start listening on their own: choose this if your readings keep pausing when you are not speaking.'],
       ],
     ),
+    explained(
+      'cues',
+      row(
+        'cues',
+        'Skipped',
+        [
+          [true, 'Say'],
+          [false, 'Silent'],
+        ] as const,
+        now.cues,
+        picks.cues,
+      ),
+      [
+        ['Say', 'says what is shown but not read aloud, in a word or two: code, 3 lines; table, 4 rows; link. A list item says its number, or whether its box is ticked.'],
+        ['Silent', 'passes over all of it.'],
+      ],
+    ),
+    explained('letters', row('letters', 'Letters', onOff, now.letters, picks.letters), [
+      ['On', 'lets a letter sent alone from the prompt work the player: r reads the last answer; p, b, n, s and w work while a reply is read.'],
+      ['Off', 'sends every letter to Claude. Choose this if you often answer it with one; /readalong has the same letters, except w.'],
+    ]),
   ]
   return { reading, looks, advanced }
 }

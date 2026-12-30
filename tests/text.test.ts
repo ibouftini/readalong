@@ -21,10 +21,76 @@ test('abbreviations, decimals, file names and lowercase do not end a sentence', 
   ])
 })
 
+test('abbreviations of the law, of numbers and of names do not end a sentence', () => {
+  expect(said('See Hadley v. Baxendale, Amendment No. 4 and the U.S. Supreme Court. It is in the U.S. The rest is not. The answer is no. Then we go.')).toEqual([
+    'See Hadley versus Baxendale, Amendment number 4 and the U.S. Supreme Court.',
+    'It is in the U.S.',
+    'The rest is not.',
+    'The answer is no.',
+    'Then we go.',
+  ])
+  // "No." answers a question; before a count of things it is no number.
+  expect(said('Does this break anything? No. 214 tests pass.')).toEqual(['Does this break anything?', 'No.', '214 tests pass.'])
+  expect(said('No. 5: the last one.')).toEqual(['number 5: the last one.'])
+  expect(said('Open the app. 3 files changed.')).toEqual(['Open the app.', '3 files changed.'])
+  expect(said('Das ist neu, z. B. Müller hat es auf S. 10 im Buch gezeigt.')).toEqual(['Das ist neu, zum Beispiel Müller hat es auf S. 10 im Buch gezeigt.'])
+})
+
+test('what is said of what is skipped adds no sentence and moves none', () => {
+  const where = (markdown: string, saysSkips: boolean) => parse(markdown, undefined, saysSkips).sentences.map(s => [s.block, s.start, s.end, s.language])
+  for (const markdown of [
+    // An address and a hash: nothing is said of the line without the cues.
+    '- https://x.org/1841 (b96ef01)\n- See https://x.org/1841 (b96ef01)',
+    '![a picture](x.png) 637ce7e\n\nThe rest.',
+    '- [x] https://x.org\n- [ ] Second\n\n```\ncode\n```\n\nLe fichier est ici : https://x.org et il est prêt.',
+  ]) {
+    expect(where(markdown, true)).toEqual(where(markdown, false))
+  }
+})
+
+test('a word that ends in a letter of two units is lit whole', () => {
+  const [block] = parse('The word a𝕏 (𝕏) ends.').blocks
+  const [sentence] = parse('The word a𝕏 (𝕏) ends.').sentences
+  const text = block!.runs.map(r => r.text).join('')
+  expect(wordsOf(block!, sentence!).map(([from, to]) => text.slice(from, to))).toEqual(['The', 'word', 'a𝕏', '𝕏', 'ends'])
+})
+
 test('code blocks, tables, rules and display maths are drawn but never read', () => {
   const reading = parse(['Before.', '', '```ts', 'const x = 1. Not read.', '```', '', '| a | b |', '|---|---|', '| 1 | 2 |', '', '---', '', '$$', 'x = 1', '$$', '', 'After.'].join('\n'))
   expect(reading.sentences.map(s => s.speech)).toEqual(['Before.', 'After.'])
   expect(reading.blocks.map(b => b.kind)).toEqual(['text', 'silent', 'silent', 'silent', 'silent', 'text'])
+})
+
+test('what is skipped is named, in the language read, by the sentence before it', () => {
+  const reply = [
+    '![a diagram](x.png)', '', 'To finish, run this:', '', '```bash', 'npm install', 'npm test', '```', '', 'See https://x.org now.',
+    '', '| a | b |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '', '---', '', '1. First', '2. [x] Second', '3. [ ] Third', '', '$$', 'x = 1', '$$',
+  ].join('\n')
+  const told = parse(reply, undefined, true)
+  expect(told.sentences.map(s => s.speech)).toEqual([
+    'To finish, run this: Code, 2 lines.',
+    'See link now. Table, 2 rows.',
+    '1: First',
+    '2: Done: Second',
+    '3: To do: Third. Formula.',
+  ])
+  // Only what is said changes: the sentences lit, and their number, stay the same.
+  const silent = parse(reply)
+  expect(silent.sentences.map(s => s.speech)).toEqual(['To finish, run this:', 'See now.', 'First', 'Second', 'Third'])
+  expect(told.sentences.map(s => [s.block, s.start, s.end])).toEqual(silent.sentences.map(s => [s.block, s.start, s.end]))
+
+  const speech = (markdown: string) => parse(markdown, undefined, true).sentences.map(s => s.speech)
+  // Before the first sentence, what is skipped is named by that one.
+  expect(speech('```\nok\n```\n\nIt returns one.')).toEqual(['Code, 1 line. It returns one.'])
+  expect(speech('Voici le résultat de la commande que vous avez demandée\n\n```\nok\n```')).toEqual([
+    'Voici le résultat de la commande que vous avez demandée. Code, 1 ligne.',
+  ])
+  // Nothing but code: nothing to read, so nothing to say.
+  expect(speech('```\nok\n```')).toEqual([])
+})
+
+test('lines with bars and no rule under them are text, not a table', () => {
+  expect(said('|x| is the size of x.')).toEqual(['|x| is the size of x.'])
 })
 
 test('headings, list items and quotes are blocks of their own, with their markers', () => {
@@ -97,6 +163,8 @@ test('a sentence is lit across the runs it spans, and nothing else', () => {
 test('the mark tells two texts apart and stays the same for one text', () => {
   expect(markOf('Hello there.')).toBe(markOf('Hello there.'))
   expect(markOf('Hello there.')).not.toBe(markOf('Hello here.'))
+  // As it is drawn, and as Claude Code gives it when the turn ends.
+  expect(markOf('Hello there.\n')).toBe(markOf('Hello there.'))
 })
 
 /** The shown word each spoken word of a sentence lights. */

@@ -75,7 +75,7 @@ test('in a French sentence, the marks are said in French words', () => {
   expect(fr("J'ai modifié le read-button-player-controls.tsx et le fichier session-export-final-v3.json.")).toBe("J'ai modifié le fichier TypeScript et le fichier JSON.")
   expect(fr("C'est dans ~/.vscode/extensions/anthropic.claude-code-2.1.322-linux-x64/ aujourd'hui.")).toBe("C'est dans le dossier aujourd'hui.")
   expect(fr('Le 2026-11-15, il faut 2-3 minutes, environ 10–20 ms et 830 MB.')).toBe('Le 15 novembre 2026, il faut 2 à 3 minutes, environ 10 à 20 millisecondes et 830 méga-octets.')
-  expect(fr('Le 2025-03-01, 1 s et 1,5 Go.')).toBe('Le 1er mars 2025, 1 seconde et 1,5 giga-octets.')
+  expect(fr('Le 2025-03-01, 1 s et 1,5 Go.')).toBe('Le 1er mars 2025, 1 seconde et 1,5 giga-octet.')
   expect(fr('De 0.5x à 2x sur un écran 1920x1080, soit ~3 s (voir ci-dessous).')).toBe('De 0.5 fois à 2 fois sur un écran 1920 par 1080, soit environ 3 secondes, voir ci-dessous.')
   // An equation is English in every sentence: "big O of n squared".
   expect(fr('Comparer A vs. B, p. ex. en O(n^2), c.-à-d. lent ; ticket #42, cf. le README.')).toBe("Comparer A contre B, par exemple en big O of n squared, c'est-à-dire lent; ticket numéro 42, voir le README.")
@@ -145,4 +145,113 @@ test('vs is said as versus; VS in capitals, as in VS Code, is spelled by the voi
   expect(sayable('The VS Code extension draws it.')).toBe('The VS Code extension draws it.')
   expect(sayable('Les chats vs les chiens.', 'fr')).toBe('Les chats contre les chiens.')
   expect(sayable('Ouvrez-le dans VS Code.', 'fr')).toBe('Ouvrez-le dans VS Code.')
+})
+
+test('amounts of money: thousands, millions, ranges, and by the month', () => {
+  expect(sayable('It costs $1,250,000 or $1.4M, down from $5-10 and $20K.')).toBe(
+    'It costs 1,250,000 dollars or 1.4 million dollars, down from 5 to 10 dollars and 20 thousand dollars.',
+  )
+  expect(sayable('It raised $1.4 million, and US$3B in all.')).toBe('It raised 1.4 million dollars, and 3 billion dollars in all.')
+  expect(sayable('Pay $5/month or $1.2M/year.')).toBe('Pay 5 dollars per month or 1.2 million dollars per year.')
+  expect(sayable('El presupuesto es de $1.250.000 o $2 millones.', 'es')).toBe('El presupuesto es de 1.250.000 dólares o 2 millones de dólares.')
+  // The currency named after it is the one that is said.
+  expect(sayable('Son $50.000 COP.', 'es')).toBe('Son 50.000 pesos.')
+  expect(sayable('Soit $1.5M pour les deux.', 'fr')).toBe('Soit 1,5 million de dollars pour les deux.')
+})
+
+test('an amount is said in the marks of its sentence, which its voice reads', () => {
+  // "3,000" in a French sentence is three, and three noughts after the comma.
+  expect(sayable('Soit $3,000, ou $1,250,000, ou $0.003.', 'fr')).toBe('Soit 3.000 dollars, ou 1.250.000 dollars, ou 0,003 dollar.')
+  expect(sayable('São $1.4M, e R$1.200,00 ou R$ 1,5.', 'pt')).toBe('São 1,4 milhões de dólares, e 1.200,00 reais ou 1,5 reais.')
+  expect(sayable('Het is $1.4M of $3,000.', 'nl')).toBe('Het is 1,4 miljoen dollar of 3.000 dollar.')
+  expect(sayable('It is $50.000 COP, or $3.499 a gallon.')).toBe('It is 50,000 pesos, or 3.499 dollars a gallon.')
+  // "mille dollars", without the "one" of English.
+  expect(sayable('Soit $1K.', 'fr')).toBe('Soit mille dollars.')
+  expect(sayable('It is $1K.')).toBe('It is 1 thousand dollars.')
+})
+
+test('an amount keeps its range, its count, and what it is for', () => {
+  expect(sayable('Pay $5K–$10K, $1M-2M or $500K-1M.')).toBe('Pay 5 to 10 thousand dollars, 1 to 2 million dollars or 500 thousand to 1 million dollars.')
+  expect(sayable('So 3 × $450.00, or $450 × 3.')).toBe('So 3 times 450.00 dollars, or 450 dollars times 3.')
+  expect(sayable('Pay $75/hr, $5/mo or $5/user/month.')).toBe('Pay 75 dollars per hour, 5 dollars per month or 5 dollars per user per month.')
+  // "real" names a currency in Portuguese alone.
+  expect(sayable('We saved $5 real money.')).toBe('We saved 5 dollars real money.')
+  expect(sayable('Soit 60 $/an, ou 1,4 M$ en tout.', 'fr')).toBe('Soit 60 dollars par an, ou 1,4 million de dollars en tout.')
+})
+
+test('the $ of the shell and of awk is neither maths nor money', () => {
+  expect(said('Run `$HOME/$USER` and `PATH=$HOME/bin:$PATH`.')).toEqual(['Run $HOME $USER and PATH=$HOME bin:$PATH.'])
+  expect(said("Use `awk '{print $1, $2}'` here.")).toEqual(["Use awk '{print dollar 1, dollar 2}' here."])
+})
+
+test('a date in figures is said when its order is certain, and left as written when it is not', () => {
+  expect(sayable('Due 03/15/2027, not 15/04/2027.')).toBe('Due March 15, 2027, not April 15, 2027.')
+  expect(sayable('Due 03/04/2027.')).toBe('Due 03/04/2027.')
+  expect(sayable('Para el 03/04/2027.', 'es')).toBe('Para el 3 de abril de 2027.')
+})
+
+test('scores, references and letters between slashes are not paths', () => {
+  expect(sayable('I gave it 4.5/5, for invoice NW/2026/014.')).toBe('I gave it 4.5/5, for invoice NW 2026 014.')
+  expect(sayable('It runs over TCP/UDP/IP.')).toBe('It runs over TCP UDP IP.')
+  expect(sayable('See INV/2026-11/0042.')).toBe('See INV 2026 11 0042.')
+  expect(sayable('It binds PD-1/PD-L1.')).toBe('It binds PD-1 PD-L1.')
+  expect(sayable('The value 0x1F is 31.')).toBe('The value 0x1F is 31.')
+  // Not a range from 2024 to 12345, nor from 2026 to 11.
+  expect(sayable('See CVE-2024-12345, from 2026-11, on pages 10-20.')).toBe('See CVE-2024-12345, from 2026-11, on pages 10 to 20.')
+  // Letters with an accent are letters.
+  expect(sayable('En lecture/écriture.', 'fr')).toBe('En lecture écriture.')
+  expect(sayable('Es sí/no.', 'es')).toBe('Es sí no.')
+})
+
+test('Greek letters are named, wherever they stand', () => {
+  expect(said('Here σ is 1.2 and Σ is large, over 20 μs.')).toEqual(['Here sigma is 1.2 and capital sigma is large, over 20 microseconds.'])
+  expect(said('- α is 0.05\n- β is 0.2')).toEqual(['alpha is 0.05', 'beta is 0.2'])
+})
+
+test('an equation keeps its 2x, its brackets, and its bars', () => {
+  expect(said('So $y = 2x + 1$ holds.')).toEqual(['So y equals 2x plus 1 holds.'])
+  expect(sayMath('(a - b)^2')).toBe('eh minus b, all squared')
+  expect(sayMath('|r| < 1')).toBe('the absolute value of r is less than 1')
+  expect(sayMath('P(A|B)')).toBe('P of eh given B')
+  // Two bars hold something only where the brackets between them are whole.
+  expect(sayMath('P(A|B) = \\frac{P(B|A)P(A)}{P(B)}')).toBe('P of eh given B equals P of B given eh P of eh over P of B')
+  expect(sayMath('|x + 1| + |f(y)|')).toBe('the absolute value of x plus 1 plus the absolute value of f of y')
+  expect(sayMath('||x|| = 1')).toBe('the norm of x equals 1')
+})
+
+test('a bracket after a number is a product, after a name a function', () => {
+  expect(sayMath('2(x+1)')).toBe('2 times x plus 1')
+  expect(sayMath('a \\cdot (b+c)')).toBe('eh times b plus c')
+  expect(sayMath('f_1(x)')).toBe('f 1 of x')
+  expect(sayMath('x \\in (0,1)')).toBe('x in 0,1')
+  expect(sayMath('\\log(n)')).toBe('log of n')
+})
+
+test('powers, unknowns and decimals written without $', () => {
+  expect(sayable('It is O(n^3), O(n^2 + n^3) or O(A).')).toBe('It is big O of n cubed, big O of n squared + n cubed or big O of eh.')
+  expect(sayable('It is A^2.')).toBe('It is eh squared.')
+  // Maths against a word or a number, as chemistry and physics write it.
+  expect(sayable('Some CO$_2$ at 25$^\\circ$C, 5 m$^2$, a 3$\\times$4 grid.')).toBe('Some CO 2 at 25 degrees C, 5 m squared, a 3 times 4 grid.')
+  expect(sayable('It moves at 0.5 µm/s.')).toBe('It moves at 0.5 µm/s.')
+  // Maths inside is said, in English and in a sentence of another language.
+  expect(sayable('It runs in O($n^2$) time.')).toBe('It runs in big O of n squared time.')
+  expect(sayable('En O($n^2$) ici.', 'fr')).toBe('En big O of n squared ici.')
+  expect(sayable('Then y = 2x + 1, which is 2x faster.')).toBe('Then y equals 2x plus 1, which is 2 times faster.')
+  expect(sayable('Here p < .001 and it is .5 wide, in a .3dm file.')).toBe('Here p is less than 0.001 and it is 0.5 wide, in a .3dm file.')
+})
+
+test('two files of one name in a reply are said with their folder, wherever each is named', () => {
+  expect(said('The bug is in src/web/index.ts, not in src/api/index.ts.')).toEqual(['The bug is in web index dot ts, not in api index dot ts.'])
+  expect(said('- `src/web/index.ts`: fixed\n- `src/api/index.ts:42`: not yet')).toEqual([
+    'web index dot ts: fixed',
+    'api index dot ts, line 42: not yet',
+  ])
+  // Git's own folders, a and b: the letter's name is not the folder's.
+  expect(said('Compare `src/a/index.ts` with `src/b/index.ts`.')).toEqual(['Compare eh index dot ts with b index dot ts.'])
+  expect(said('The bug is in src/web/index.ts, not in src/web/main.ts.')).toEqual(['The bug is in index dot ts, not in main dot ts.'])
+})
+
+test('a commit is told by its first characters where the sentence needs it, and left out where it does not', () => {
+  expect(said('It came in with commit a1b2c3d4, not with 9f8e7d6c.')).toEqual(['It came in with commit eh 1 B 2, not with 9 F 8 E.'])
+  expect(said('The commit `637ce7e` is pushed. The merge (637ce7e) went in.')).toEqual(['The commit is pushed.', 'The merge went in.'])
 })

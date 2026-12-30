@@ -21,10 +21,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The runner context is not there yet where the job's env is read, so the folder is set here.
+      # The runner context is not there yet where the job's env is read, so the folder is set here:
+      # one named as a person's may be, with accents and a space.
       - name: Where the voice goes
         shell: bash
-        run: echo "READALONG_HOME=$RUNNER_TEMP/readalong" >> "$GITHUB_ENV"
+        run: echo "READALONG_HOME=$RUNNER_TEMP/Lucía Gómez/readalong" >> "$GITHUB_ENV"
+
+      # Before uv is there: its installer runs, and finds nothing where it looks for uv.
+      - name: An install that cannot fetch uv says why
+        shell: bash
+        env:
+          UV_DOWNLOAD_URL: http://127.0.0.1:9/uv
+        run: |
+          if command -v uv; then echo "uv is on this runner already"; exit 0; fi
+          export READALONG_HOME="$RUNNER_TEMP/no uv/readalong"
+          if [ "$RUNNER_OS" = Windows ]; then
+            start=(powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File server/bootstrap.ps1)
+          else
+            start=(sh server/bootstrap.sh)
+          fi
+          if "${start[@]}" --progress json --no-sentence > said.txt; then echo "it did not stop"; exit 1; fi
+          cat said.txt
+          tail -n 1 said.txt | grep -E '"step":"failed","error":"uv could not be fetched from astral.sh \(.*(error|failed|curl)'
 
       - name: Install (Linux, macOS)
         if: runner.os != 'Windows'
