@@ -108,7 +108,7 @@ export function parse(markdown: string, voice: 'readalong' | 'own' = 'readalong'
       else opening.push(block)
       return
     }
-    const [first, ...rest] = sentencesOf(block, index, twins, saysSkips, voice === 'own' ? undefined : told)
+    const [first, ...rest] = sentencesOf(onOneLine(block), index, twins, saysSkips, voice === 'own' ? undefined : told)
     if (first === undefined) return
     const cues = [...opening.splice(0).map(b => cueOf(b, first.language)), markerCue(block.marker, first.language)]
     sentences.push(saysSkips ? ledBy(first, cues) : first, ...rest)
@@ -117,6 +117,12 @@ export function parse(markdown: string, voice: 'readalong' | 'own' = 'readalong'
   if (cut.size >= CUT_KEPT) cut.delete(cut.keys().next().value ?? '')
   cut.set(key, reading)
   return reading
+}
+
+/** A block as it is said: its line breaks, which are drawn, read as the spaces between words they are. No offset changes. */
+function onOneLine(block: Block): Block {
+  if (!block.runs.some(run => run.text.includes('\n'))) return block
+  return { ...block, runs: block.runs.map(run => ({ ...run, text: run.text.replace(/\n/g, ' ') })) }
 }
 
 /** What is said for a block that is drawn and not read: "Code, 3 lines."; nothing for a rule. */
@@ -239,12 +245,12 @@ function parseLines(lines: readonly string[], offset: number, isQuote: boolean, 
       const checkbox = task === undefined ? '' : task === ' ' ? '☐ ' : '☑ '
       const marker = (/\d/.test(bullet) ? `${bullet.slice(0, -1)}. ` : '• ') + checkbox
       const j = continued(lines, i)
-      const text = [first, ...trimmed(i + 1, j)].join(' ')
+      const text = [first, ...trimmed(i + 1, j)].join('\n')
       block('text', i, j, text, { marker, indent: lead.replace(/\t/g, '    ').length })
       i = j
     } else {
       const j = continued(lines, i)
-      block('text', i, j, trimmed(i, j).join(' '), { indent: line.length - line.trimStart().length })
+      block('text', i, j, trimmed(i, j).join('\n'), { indent: line.length - line.trimStart().length })
       i = j
     }
   }
@@ -268,14 +274,14 @@ const INLINE = new RegExp(
   'gu',
 )
 
-/** A block's inline Markdown as styled runs of plain text; whitespace collapsed outside code. */
+/** A block's inline Markdown as styled runs of plain text; whitespace collapsed outside code, a line break kept as one, as replies show it. */
 export function inline(source: string, style: Style = {}): Run[] {
   const runs: Run[] = []
   const push = (text: string, runStyle: Style, isSilent = false) => {
     if (text === '') return
     runs.push(isSilent ? { text, style: runStyle, isSilent: true } : { text, style: runStyle })
   }
-  const plain = (text: string) => push(text.replace(/\s+/g, ' '), style)
+  const plain = (text: string) => push(text.replace(/\s+/g, space => (space.includes('\n') ? '\n' : ' ')), style)
   let last = 0
   for (const m of source.matchAll(INLINE)) {
     const g = m.groups ?? {}
@@ -283,7 +289,7 @@ export function inline(source: string, style: Style = {}): Run[] {
     plain(source.slice(last, at))
     last = at + m[0].length
     if (g.escaped !== undefined) push(g.escaped, style)
-    else if (g.code !== undefined) push(g.code.replace(/^ (.*) $/s, '$1'), { ...style, isCode: true })
+    else if (g.code !== undefined) push(g.code.replace(/\n/g, ' ').replace(/^ (.*) $/s, '$1'), { ...style, isCode: true })
     else if (g.alt !== undefined) push(g.alt, style, true)
     else if (g.label !== undefined) runs.push(...inline(g.label, { ...style, isLink: true }))
     else if (g.autolink !== undefined) push(g.autolink, { ...style, isLink: true }, true)

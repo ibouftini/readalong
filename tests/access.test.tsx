@@ -103,8 +103,9 @@ for (const surface of ['vscode', 'terminal'] as const) {
       expect([piece, words?.underline, words?.color === undefined || words.color === HEX.yellow]).toEqual([piece, undefined, false])
     }
     expect((await exactly(ui, 'Open '))[1]?.color).toBe('text')
-    // Code and a link keep the colours they have where nothing is lit.
-    expect((await exactly(ui, 'a.ts'))[1]?.color).not.toBe('text')
+    // Code and a link keep what sets them apart where nothing is lit: code its grey ground in the editor, its colour in a terminal.
+    const code = (await exactly(ui, 'a.ts'))[1]
+    expect(surface === 'vscode' ? code?.backgroundColor === 'bashMessageBackgroundColor' : code?.color !== 'text').toBe(true)
     expect((await exactly(ui, 'the docs'))[1]?.color).not.toBe('text')
     await press(ui, 'stop')
     await ui.unmount()
@@ -355,6 +356,25 @@ test('with Unread on Dim, words not read yet are dim and code among them is not'
   await ui.unmount()
 })
 
+// The editor's new look draws dim text in a colour of its own, too close to plain, unless its colour is named.
+for (const [surface, color] of [['vscode', 'text'], ['terminal', undefined]] as const) {
+  test(`with Unread on Dim, words and links not read yet are clearly fainter on ${surface}`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    voice(on, clock)
+    const ui = await $.ui.mount(reply('One is read. Then open [the page](https://example.com) at last.', surface))
+    await pickDim(ui)
+    await press(ui, 'read')
+    const words = (await exactly(ui, ' Then open ')).at(-1)
+    expect([words?.dimColor, words?.color]).toEqual([true, color])
+    const link = (await exactly(ui, 'the page')).at(-1)
+    expect(link?.dimColor).toBe(true)
+    if (surface === 'vscode') expect(link?.color).toBe('text')
+    await press(ui, 'stop')
+    await ui.unmount()
+  })
+}
+
 test('with Unread on Dim, in the window, a table not read yet is dim and a block of code is not', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
@@ -477,3 +497,23 @@ test('the chime goes with auto-read as it is switched, until one is picked, whic
   expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
   await ui.unmount()
 })
+
+// --- Code not read yet ---
+
+for (const [name, more, view] of [['a short reply', '', false], ['the whole view of a long one', `\n\n${filler(12)}`, true]] as const) {
+  test(`with Unread on Dim, in ${name}, file names and code not read yet keep their full colour`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    voice(on, clock)
+    const ui = await $.ui.mount(reply(`One is read here.\n\nThen open \`a.ts\` now.\n\n\`\`\`ts\nconst a = 1\n\`\`\`\n\nLast words.${more}`))
+    await pickDim(ui)
+    await press(ui, 'read')
+    if (view) await press(ui, 'view')
+    const isDim = async (text: string) => (await exactly(ui, text)).at(-1)?.dimColor === true
+    expect([await isDim('Then open '), await isDim('a.ts'), await isDim(' now.'), await isDim('Last words.')]).toEqual([true, false, true, true])
+    const code = (await ui.findAll({ type: 'Markdown' })).filter(found => String(found.props.text).startsWith('```'))
+    expect(code.map(found => found.props.dimColor === true)).toEqual([false])
+    await press(ui, 'stop')
+    await ui.unmount()
+  })
+}

@@ -16,11 +16,11 @@ import { isReading, noteMoves, nudgeSpeed, placeOf, start, step, stop, toggle, w
 import { hasOwnServer } from './service'
 import { advancedSection, clickArea, CONTROL_WIDTH, framePad, LIFT, litBy, picksFor, ROW_GAP, settingsGroups, settingsRows } from './settings'
 import { drawSetup } from './setup'
-import { speedLabel } from './state'
+import { colorHex, speedLabel } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
 import type { Block, Piece, Reading, Run, Sentence } from './text'
-import { breaksOf, isGapBefore, isTallerThanWindow, linesOfReply, movesOf, roomOf, TEXT_LINES, textOf, WINDOW_LINES, windowOf } from './window'
+import { breaksOf, ELEMENTS, elementsOf, gapAbove, isGapBefore, isTallerThanWindow, isTitle, linesOfReply, movesOf, roomOf, silentHeight, TEXT_LINES, textOf, WINDOW_LINES, windowOf } from './window'
 import type { Notice, Player } from '../types'
 
 type $ = EngineInterface
@@ -324,15 +324,21 @@ function litSpan(now: Now, playing: NonNullable<Player>, block: Block, sentence:
 
 type Pen = ReturnType<typeof penOf>
 
+/** An empty quote, in Markdown: nothing is drawn of it, but the look's own air, which it keeps under a heading. */
+const AIR = '\n\n>'
+
 /**
  * How the text of a reply being read is drawn. With the highlight off the reply is still drawn
  * here, only unmarked: drawn one way while it is read, it keeps its height whatever the highlight.
  */
-function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
+export function penOf({ Box, Markdown, Text }: UI, isTerminal: boolean, now: Now) {
   const lit = now.highlight === 'off' ? {} : litBy(now.highlight, now.highlightColor)
   // What has been read and what is being read stand out; the text after it, not read yet, is dim
   // unless the setting says plain.
   const ahead = now.unread === 'dim' ? { dimColor: true } : {}
+  // The editor's new look has a colour of its own for dim text, too close to plain; text whose colour
+  // is named it draws at 65%, as its old look does. A link too: in its own colour it would be too faint.
+  const faint = now.unread === 'dim' && !isTerminal ? { ...ahead, color: 'text' } : ahead
   /**
    * What a block that Markdown draws, by its source, wears while it is ahead: a code block nothing.
    * Its colours, made fainter, are hard to read, and it is never read aloud.
@@ -344,7 +350,7 @@ function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
    */
   const drawPieces = (pieces: readonly Piece[], isAhead: (piece: Piece) => boolean) =>
     pieces.map(piece => {
-      const own = styleOf(piece)
+      const own = styleOf(piece, isTerminal)
       if (piece.isLit && now.highlight === 'underline') {
         // The line is drawn in the outer text's colour, and the words in their own. A link's own
         // line, in its colour, would lie over this one.
@@ -357,7 +363,7 @@ function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
           </Text>
         )
       }
-      const props = { ...own, ...(piece.isLit ? lit : {}), ...(isAhead(piece) && !piece.style.isCode ? ahead : {}) }
+      const props = { ...own, ...(piece.isLit ? lit : {}), ...(isAhead(piece) && !piece.style.isCode ? faint : {}) }
       return Object.keys(props).length === 0 ? piece.text : <Text {...props}>{piece.text}</Text>
     })
   /**
@@ -367,28 +373,72 @@ function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
   const row = (b: Block, text: ReturnType<typeof drawPieces>, gaps: { marginTop?: number; marginBottom?: number } = {}, isAhead = false) => {
     const marker = isTerminal ? terminalMarker(b.marker) : b.marker
     return (
-      <Box flexDirection="row" flexShrink={0} {...gaps} paddingLeft={b.indent + (b.marker !== '' && !isTerminal ? 2 : 0)}>
+      <Box flexDirection="row" {...(isTerminal ? {} : { flexWrap: 'nowrap' as const })} flexShrink={0} {...gaps} paddingLeft={b.indent + (b.marker !== '' && !isTerminal ? 2 : 0)}>
         {b.isQuote ? <Text dimColor>{'▎ '}</Text> : null}
         {/* A list item not read yet has its marker dim with its text, as Markdown draws it. */}
-        {marker !== '' ? <Text {...(isAhead ? ahead : {})}>{marker}</Text> : null}
-        <Box flexGrow={1} flexShrink={1}>
+        {marker !== '' ? <Text {...(isAhead ? faint : {})}>{marker}</Text> : null}
+        {/* In the editor, just what the marker leaves: a long item would squeeze its marker, a word wider than the panel widen the text. */}
+        <Box flexGrow={1} flexShrink={1} {...(isTerminal ? {} : { flexDirection: 'column' as const, width: 0 })}>
           {b.isHeading ? <Text weight="bold">{text}</Text> : <Text>{text}</Text>}
         </Box>
       </Box>
     )
   }
-  return { ahead, aheadDrawn, drawPieces, row }
+  /** A block that is drawn and not read (code, a table, maths, a rule), by Markdown, dim where it comes after what is read. */
+  const silent = (b: Block, lines: readonly string[], isAhead: boolean) => {
+    const source = lines.slice(b.from, b.to)
+    const dim = isAhead ? aheadDrawn(source[0] ?? '') : {}
+    // In a list item it is indented, which Markdown drawn alone reads as text in a code block of its own.
+    const lead = /^\s*/.exec(source[0] ?? '')?.[0] ?? ''
+    if (isTerminal || lead === '') return <Markdown text={source.join('\n')} {...dim} />
+    const atMargin = source.map(line => (line.startsWith(lead) ? line.slice(lead.length) : line.trimStart()))
+    return (
+      <Box flexDirection="column" paddingLeft={lead.replace(/\t/g, '    ').length}>
+        <Markdown text={atMargin.join('\n')} {...dim} />
+      </Box>
+    )
+  }
+  /**
+   * A heading by Markdown, at the size the look gives it, which no Text has. Markdown marks no words
+   * of its own, so while a heading is read all of it is marked: a line under it in the highlight's
+   * colour, on a faint patch of the same.
+   *
+   * The mark is in a column of no width beside the heading, as tall as the heading however many lines
+   * it takes, and spills over it, cut where its words end. An empty heading at the column's foot is
+   * just as tall as the air under the words, so the line is right under them.
+   */
+  const title = (b: Block, lines: readonly string[], marginTop: number, isAhead: boolean, isRead = false) => {
+    const source = (lines[b.from] ?? '').trim()
+    const colour = colorHex(now.highlightColor)
+    const patch = now.highlight === 'marker' ? { backgroundColor: `${colour}1F` } : {}
+    return (
+      <Box flexDirection="row" flexWrap="nowrap" flexShrink={0} marginTop={marginTop}>
+        <Box flexDirection="row" flexWrap="nowrap" overflow="hidden">
+          {isRead && now.highlight !== 'off' ? (
+            <Box flexDirection="column" width={0}>
+              <Box flexDirection="column" justifyContent="flex-end" flexGrow={1} width={2000} {...patch}>
+                <Box height={0.11} backgroundColor={colour} />
+              </Box>
+              <Markdown text={(/^#+/.exec(source)?.[0] ?? '#') + AIR} />
+            </Box>
+          ) : null}
+          <Markdown text={source + AIR} {...(isAhead ? ahead : {})} />
+        </Box>
+      </Box>
+    )
+  }
+  return { ahead, drawPieces, now, row, silent, title }
 }
 
 /**
  * A long reply in its window: the blocks the window spans, each drawn from its start so its
  * lines break where they always do, the last cut after the window's last line.
  */
-function drawWindow(
-  { Box, Text, Markdown }: UI,
+export function drawWindow(
+  { Box, Text }: UI,
   e: ReplyEvent,
   { reading, sentence, block, lit }: Place,
-  { aheadDrawn, drawPieces, row }: Pen,
+  { drawPieces, row, silent }: Pen,
   view: Extract<ReturnType<typeof windowOf>, { kind: 'window' }>,
 ): RenderElement {
   const isTerminal = e.surface === 'terminal'
@@ -403,17 +453,30 @@ function drawWindow(
     if (lines === 0) {
       shown.push(<Box flexShrink={0} height={marginTop} />)
     } else if (b.kind === 'text') {
-      const end = lines === null ? undefined : breaksOf(textOf(b), roomOf(b, width, isTerminal))[lines]
+      // Cut where its last line is counted to end. The editor's count is a guess, and a word cut in
+      // two may go to another line once whole: there it waits until all of it is in, unless it is
+      // several lines long.
+      const room = roomOf(b, width, isTerminal)
+      const cut = lines === null ? undefined : breaksOf(textOf(b), room)[lines]
+      const word = textOf(b).slice(0, cut).search(/\S*$/)
+      const end = cut === undefined || isTerminal || cut - word > 2 * room ? cut : word
       const pieces = i === sentence.block ? piecesOf(block, lit[0], lit[1]) : piecesOf(b, 0, 0)
       const kept = end === undefined ? pieces : piecesTo(pieces, end)
       const text = i === sentence.block ? drawPieces(kept, piece => piece.isAhead) : drawPieces(kept, () => i > sentence.block)
       shown.push(row(b, text, { marginTop }, i > sentence.block))
     } else {
-      // Code, a table, maths: drawn by Markdown, whole, its lines below the window cut away.
-      const source = reading.lines.slice(b.from, b.to).join('\n')
+      // Code, a table, maths: drawn by Markdown, whole, its lines below the window cut away. Once
+      // all of it is in, the editor may make it taller than counted, never shorter: the text above
+      // would drop back.
+      const counted = isTerminal ? 0 : silentHeight(b, reading.lines, width, isTerminal)
+      const isAllIn = lines === null || (!isTerminal && lines >= counted)
+      const height = !isAllIn ? { height: lines, overflow: 'hidden' as const } : isTerminal ? {} : { minHeight: counted }
       shown.push(
-        <Box flexDirection="column" flexShrink={0} marginTop={marginTop} {...(lines === null ? {} : { height: lines, overflow: 'hidden' as const })}>
-          <Markdown text={source} {...(i > sentence.block ? aheadDrawn(source) : {})} />
+        <Box flexDirection="column" flexShrink={0} marginTop={marginTop} {...height}>
+          {/* Cut, never squeezed: code squeezed grows a scrollbar, and its lines break anew beside it. */}
+          <Box flexDirection="column" flexShrink={0}>
+            {silent(b, reading.lines, i > sentence.block)}
+          </Box>
         </Box>,
       )
     }
@@ -431,7 +494,8 @@ function drawWindow(
     <Box flexDirection="column" flexShrink={0} height={WINDOW_LINES}>
       {edge('▲', view.isMoreAbove)}
       <Box flexDirection="column" flexShrink={0} height={TEXT_LINES} overflow="hidden" justifyContent={view.isAtTop ? 'flex-start' : 'flex-end'}>
-        {shown}
+        {/* Lines fewer than the window has, as the editor may make of those counted, stay at its top. */}
+        {isTerminal || view.isAtTop ? shown : <Box flexDirection="column" flexShrink={0} minHeight={TEXT_LINES}>{shown}</Box>}
       </Box>
       {edge('▼', view.isMoreBelow)}
     </Box>
@@ -439,10 +503,60 @@ function drawWindow(
 }
 
 /**
- * The whole reply around the sentence being read: the Markdown before its paragraph, the
- * paragraph itself with the sentence lit, then the Markdown after it.
+ * The whole reply around the sentence being read. Every block is drawn the same way whichever is
+ * read, at gaps the reply alone decides (`gapAbove`), so no line moves as the reading goes on. A
+ * reply too long to draw so is Markdown around the paragraph being read.
  */
-function drawWhole({ Box, Markdown }: UI, e: ReplyEvent, { reading, block, lit }: Place, { ahead, drawPieces, row }: Pen): RenderElement {
+export function drawWhole(ui: UI, e: ReplyEvent, place: Place, pen: Pen): RenderElement {
+  const { reading, sentence, block, lit } = place
+  if (elementsOf(reading) > ELEMENTS) return drawAround(ui, e, place, pen)
+  const { Box } = ui
+  const isTerminal = e.surface === 'terminal'
+  const { read, ahead } = blocksDrawn(ui, e, reading, pen)
+  const marginTop = gapAbove(reading, sentence.block, isTerminal)
+  const current =
+    !isTerminal && isTitle(block)
+      ? pen.title(block, reading.lines, marginTop, false, true)
+      : pen.row(block, pen.drawPieces(piecesOf(block, lit[0], lit[1]), piece => piece.isAhead), { marginTop })
+  return (
+    <Box flexDirection="column">
+      {reading.blocks.map((b, i) => (b === block ? current : i > sentence.block ? ahead(i) : read(i)))}
+    </Box>
+  )
+}
+
+/** The blocks of a reply as last drawn, by reply: a word read changes one block, and the rest are drawn once. */
+const drawnBlocks = new WeakMap<Reading, { key: string; read: RenderElement[]; ahead: RenderElement[] }>()
+
+/** A reply's blocks other than the one being read, read already or ahead: each drawn once for the settings and surface. */
+function blocksDrawn({ Box }: UI, e: ReplyEvent, reading: Reading, { drawPieces, now, row, silent, title }: Pen) {
+  const isTerminal = e.surface === 'terminal'
+  const key = JSON.stringify([e.surface, now])
+  const known = drawnBlocks.get(reading)
+  const kept = known?.key === key ? known : { key, read: [], ahead: [] }
+  drawnBlocks.set(reading, kept)
+  const draw = (i: number, isAhead: boolean): RenderElement | null => {
+    const b = reading.blocks[i]
+    if (b === undefined) return null
+    const marginTop = gapAbove(reading, i, isTerminal)
+    if (!isTerminal && isTitle(b)) return title(b, reading.lines, marginTop, isAhead)
+    if (b.kind === 'text') return row(b, drawPieces(piecesOf(b, 0, 0), () => isAhead), { marginTop }, isAhead)
+    return (
+      <Box flexDirection="column" flexShrink={0} marginTop={marginTop}>
+        {silent(b, reading.lines, isAhead)}
+      </Box>
+    )
+  }
+  const from = (list: RenderElement[], isAhead: boolean) => (i: number) => {
+    const drawn = list[i] ?? draw(i, isAhead)
+    if (drawn !== null) list[i] = drawn
+    return drawn
+  }
+  return { read: from(kept.read, false), ahead: from(kept.ahead, true) }
+}
+
+/** The Markdown before the paragraph being read, the paragraph itself with its place lit, then the Markdown after it. */
+function drawAround({ Box, Markdown }: UI, e: ReplyEvent, { reading, block, lit }: Place, { ahead, drawPieces, row }: Pen): RenderElement {
   const isTerminal = e.surface === 'terminal'
   const current = drawPieces(piecesOf(block, lit[0], lit[1]), piece => piece.isAhead)
   const before = reading.lines.slice(0, block.from).join('\n').replace(/\s+$/, '')
@@ -452,14 +566,14 @@ function drawWhole({ Box, Markdown }: UI, e: ReplyEvent, { reading, block, lit }
     .replace(/^(\s*\n)+/, '')
     .replace(/\s+$/, '')
   // The terminal leaves a blank row between paragraphs; the editor's own spacing is tighter.
-  const gapAbove = isTerminal && before !== '' && reading.lines[block.from - 1]?.trim() === '' ? 1 : 0
-  const gapBelow = isTerminal && after !== '' && reading.lines[block.to]?.trim() === '' ? 1 : 0
+  const rowAbove = isTerminal && before !== '' && reading.lines[block.from - 1]?.trim() === '' ? 1 : 0
+  const rowBelow = isTerminal && after !== '' && reading.lines[block.to]?.trim() === '' ? 1 : 0
   // Items nested under the one read keep their indent, which Markdown drawn alone would lose.
   const below = splitNested(after)
   return (
     <Box flexDirection="column">
       {before !== '' ? <Markdown text={before} /> : null}
-      {row(block, current, { marginTop: gapAbove, marginBottom: gapBelow })}
+      {row(block, current, { marginTop: rowAbove, marginBottom: rowBelow })}
       {below.nested !== '' ? (
         <Box flexDirection="column" paddingLeft={below.indent}>
           <Markdown text={below.nested} {...ahead} />
@@ -477,13 +591,15 @@ function drawWhole({ Box, Markdown }: UI, e: ReplyEvent, { reading, block, lit }
 }
 
 /** How a run of the active paragraph is drawn: bold, italic, struck, code, a link. */
-function styleOf(run: Run): TextProps {
+function styleOf(run: Run, isTerminal: boolean): TextProps {
   const props: TextProps = {}
   if (run.style.isBold) props.weight = 'bold'
   if (run.style.isItalic) props.italic = true
   if (run.style.isStruck) props.strikethrough = true
   if (run.style.isCode) Object.assign(props, { color: 'permission', mono: true })
   if (run.style.isLink) Object.assign(props, { color: 'suggestion', underline: true })
+  // On a grey ground, as the editor's replies have code, and in the text's colour.
+  if (run.style.isCode && !isTerminal) Object.assign(props, { color: 'text', backgroundColor: 'bashMessageBackgroundColor' })
   if (run.isSilent) props.dimColor = true
   return props
 }

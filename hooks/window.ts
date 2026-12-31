@@ -47,16 +47,19 @@ export type Window =
 
 /**
  * Where each line of `text` starts when wrapped at spaces to `width` cells, as the surfaces wrap
- * it: character offsets, the first 0. A word longer than a line is broken across lines.
+ * it, and at its own line breaks: character offsets, the first 0. A word longer than a line is broken across lines.
  */
 export function breaksOf(text: string, width: number): number[] {
   const room = Math.max(8, Math.floor(width))
   const starts = [0]
   let used = 0
+  let last = 0
   for (const m of text.matchAll(/\S+/g)) {
     const word = m[0]
     const at = m.index ?? 0
-    if (used > 0 && used + 1 + word.length <= room) {
+    const isBroken = text.slice(last, at).includes('\n')
+    last = at + word.length
+    if (used > 0 && !isBroken && used + 1 + word.length <= room) {
       used += 1 + word.length
       continue
     }
@@ -90,10 +93,14 @@ export function roomOf(block: Block, width: number, isTerminal: boolean): number
   return width - block.indent - listIndent - block.marker.length - (block.isQuote ? 2 : 0)
 }
 
+/** The cells the editor's frame takes from a line of code, which it wraps at spaces. */
+const CODE_PAD = 3
+
 /**
  * How many lines a block of code, a table, maths or a rule takes, drawn by Markdown. Code is its
  * lines, each wrapped; a table its rows as the terminal boxes them (a rule above, between and below
- * each row); the editor frames code, one line more.
+ * each row); the editor frames code, one line more, and pads a table's rows, each wrapped, by about
+ * a third of a line.
  */
 export function silentHeight(block: Block, lines: readonly string[], width: number, isTerminal: boolean): number {
   const source = lines.slice(block.from, block.to)
@@ -101,11 +108,13 @@ export function silentHeight(block: Block, lines: readonly string[], width: numb
   if (/^\s*(`{3,}|~{3,})/.test(first)) {
     const closed = source.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(source[source.length - 1] ?? '')
     const code = source.slice(1, closed ? -1 : undefined)
-    const height = code.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.max(8, width))), 0)
-    return Math.max(1, height) + (isTerminal ? 0 : 1)
+    if (isTerminal) return Math.max(1, code.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.max(8, width))), 0))
+    return Math.max(1, code.reduce((sum, line) => sum + linesOf(line, width - CODE_PAD), 0)) + 1
   }
   if (source.length > 1 && source.every(line => line.includes('|'))) {
-    return 2 * source.filter(line => !/^\s*\|?\s*:?-{2,}/.test(line)).length + 1
+    const rows = source.filter(line => !/^\s*\|?\s*:?-{2,}/.test(line))
+    if (isTerminal) return 2 * rows.length + 1
+    return Math.round(rows.reduce((sum, row) => sum + Math.ceil(row.length / Math.max(8, width)) + 0.3, 0))
   }
   return Math.max(1, source.length)
 }
@@ -116,6 +125,76 @@ export function isGapBefore(reading: Reading, i: number): boolean {
   const block = reading.blocks[i]
   if (above === undefined || block === undefined) return false
   return reading.lines.slice(above.to, block.from).some(line => line.trim() === '')
+}
+
+/**
+ * Whether a block is a heading that Markdown draws, at the size the look gives it, in a reply drawn
+ * whole outside a terminal. One in a quote is drawn as the rest of the quote is.
+ */
+export function isTitle(block: Block): boolean {
+  return block.isHeading && !block.isQuote
+}
+
+/** Air above a block drawn whole, in lines, so it follows the text size: about half the text's own size. */
+const GAP = 0.4
+/** Above a heading, which stands nearer to what it names than to what it follows. */
+const HEADING_GAP = 1
+/** Under a heading, on top of the air Markdown leaves there: the line under one being read stands clear of the text. */
+const TITLE_GAP = 0.2
+/** Above code, whose frame is taller in the reply not being read. */
+const CODE_GAP = 0.7
+/** Between the items of a list with no blank lines in it: enough to tell a new item from a wrapped line. */
+const ITEM_GAP = 0.1
+
+/**
+ * The air above block `i` where the reply is drawn whole. It depends on the reply alone, never on
+ * what is being read. Two looks of the editor space Markdown each their own way, one tight, one
+ * airy, and a plugin cannot tell which it is drawn in: these sit between the two.
+ */
+export function gapAbove(reading: Reading, i: number, isTerminal = false): number {
+  const above = reading.blocks[i - 1]
+  const block = reading.blocks[i]
+  if (above === undefined || block === undefined) return 0
+  if (isTerminal) return rowsAbove(reading, i)
+  if (isTitle(above)) return TITLE_GAP
+  if (block.isHeading) return HEADING_GAP
+  // Markdown leaves air under a rule itself.
+  if (above.kind === 'silent' && above.skipped === undefined) return 0
+  if (block.skipped?.what === 'code') return CODE_GAP
+  const isTight = above.marker !== '' && block.marker !== '' && !isGapBefore(reading, i)
+  return isTight ? ITEM_GAP : GAP
+}
+
+/**
+ * The blank rows above block `i` in a terminal, as its Markdown leaves them: one under a heading
+ * and one where the reply has a blank line, but none above the next item of a list, however far
+ * apart its items were written.
+ */
+function rowsAbove(reading: Reading, i: number): number {
+  if (reading.blocks[i - 1]?.isHeading === true) return 1
+  const isNextItem = reading.blocks[i]?.marker !== '' && itemsBefore(reading, i)
+  return !isNextItem && isGapBefore(reading, i) ? 1 : 0
+}
+
+/** Whether block `i` comes after an item of a list it goes on with: another item, or what stands indented under one. */
+function itemsBefore(reading: Reading, i: number): boolean {
+  for (let j = i - 1; j >= 0; j -= 1) {
+    const above = reading.blocks[j]
+    if (above === undefined) return false
+    if (above.marker !== '') return true
+    if (!/^\s/.test(reading.lines[above.from] ?? '')) return false
+  }
+  return false
+}
+
+/** The most elements a reply is drawn block by block with: the editor cuts a drawing at 2,000, player and menu included. */
+export const ELEMENTS = 1500
+
+/** How many elements a reply drawn block by block may take at most, whatever is being read in it. */
+export function elementsOf(reading: Reading): number {
+  // A block's boxes, quote bar, marker and text, and three for each run; the paragraph being read
+  // has two runs more, cut where it is lit, which the first number has room for.
+  return reading.blocks.reduce((sum, block) => sum + (block.kind === 'silent' ? 4 : 5 + 3 * block.runs.length), 24)
 }
 
 /**

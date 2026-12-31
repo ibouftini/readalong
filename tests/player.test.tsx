@@ -1228,7 +1228,7 @@ test('with Unread on Dim, the text not read yet is dim while a reply is read, an
   expect(await litColour(ui, S1)).toBe(YELLOW)
   expect(await isDimText(ui, S1)).toBe(false)
   expect(await isDimText(ui, ` ${S2}`)).toBe(true)
-  expect(await markdownDim(ui)).toEqual([true])
+  expect(await markdownDim(ui)).toEqual([false])
 
   // On the next sentence, the one read is plain again, and nothing of its paragraph is ahead.
   await clock.advance(1000)
@@ -1240,13 +1240,14 @@ test('with Unread on Dim, the text not read yet is dim while a reply is read, an
   // On the list item, the paragraph above is drawn plain; the code under it, never read, dim.
   await clock.advance(1000)
   expect(await litColour(ui, S3)).toBe(YELLOW)
-  expect(await markdownDim(ui)).toEqual([false, true])
+  expect(await isDimAnywhere(ui, S2)).toBe(false)
+  expect(await markdownDim(ui)).toEqual([false])
 
   // Going back makes what was ahead dim again: dim follows the place, not what was heard.
   await press(ui, 'previous')
   await press(ui, 'previous')
   expect(await isDimText(ui, ` ${S2}`)).toBe(true)
-  expect(await markdownDim(ui)).toEqual([true])
+  expect(await markdownDim(ui)).toEqual([false])
 
   // Once the reading ends, the reply is the engine's own again, nothing dim.
   await press(ui, 'stop')
@@ -1264,7 +1265,7 @@ test('the terminal dims the text not read yet too', SLOW, async ($, on) => {
   await press(ui, 'read')
   expect(await litColour(ui, S1)).toBe(YELLOW)
   expect(await isDimText(ui, ` ${S2}`)).toBe(true)
-  expect(await markdownDim(ui)).toEqual([true])
+  expect(await markdownDim(ui)).toEqual([false])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -1332,7 +1333,7 @@ test('with the highlight off, the text ahead is still dim, so the place shows un
   await press(ui, 'read')
   expect(await litColour(ui, S1)).toBeUndefined()
   expect(await isDimText(ui, ` ${S2}`)).toBe(true)
-  expect(await markdownDim(ui)).toEqual([true])
+  expect(await markdownDim(ui)).toEqual([false])
   await press(ui, 'stop')
   await ui.unmount()
 })

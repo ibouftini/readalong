@@ -24,8 +24,8 @@ test('text is wrapped at spaces as the surfaces wrap it, and a word longer than 
 test('code, tables, maths and rules are counted at the height they are drawn', () => {
   const reading = parse('```\none\ntwo\nthree\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n---')
   expect(reading.blocks.map(block => silentHeight(block, reading.lines, 80, true))).toEqual([3, 7, 1])
-  // The editor frames code: one line more, so its guess runs tall.
-  expect(reading.blocks.map(block => silentHeight(block, reading.lines, 80, false))).toEqual([4, 7, 1])
+  // The editor frames code, one line more, and pads a table's rows without a rule between them.
+  expect(reading.blocks.map(block => silentHeight(block, reading.lines, 80, false))).toEqual([4, 4, 1])
 })
 
 test('a reply is laid out line by line: its text wrapped, a blank row where it has a blank line, none in a tight list', () => {

@@ -95,7 +95,7 @@
     "unread": {
       "type": "string",
       "title": "Text not read yet",
-      "description": "How the text after the sentence being read is drawn. plain leaves it as it is, at full contrast. dim makes it fainter, so you can see how far the reading has got. auto, the default, is plain, but dim while Highlight is off, so you still see the place. To have it dim with a highlight too, pick Dim in the gear menu or /readalong: here, dim counts as auto, because it was the default up to 0.3.1.",
+      "description": "How the text after the sentence being read is drawn. plain leaves it as it is, at full contrast. dim makes it fainter, so you can see how far the reading has got; code and file names keep their full colour, except in a heading, or after the current paragraph in a very long reply shown whole. auto, the default, is plain, but dim while Highlight is off, so you still see the place. To have it dim with a highlight too, pick Dim in the gear menu or /readalong: here, dim counts as auto, because it was the default up to 0.3.1.",
       "options": [
         "auto",
         "dim",

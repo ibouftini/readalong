@@ -253,7 +253,8 @@ make a reply easier to follow:
   a narrow panel. In a terminal, use the terminal's own zoom, often `Ctrl` and `+`, or `Cmd` and `+`
   on macOS.
 - **Keep all the text at full contrast.** Keep Unread on **Plain**. **Dim** makes the text not read
-  yet fainter.
+  yet fainter. Code and file names keep their full colour, except in a heading, or after the current
+  paragraph in a very long reply shown whole.
 - **Pick a colour you see well.** On a light theme, a yellow underline is hard to see: pick **Blue** or
   **Red**, or pick **Marker** under Highlight.
 - **Follow each word.** Pick **Word** under Follow, and the mark moves with the voice. The speed goes
