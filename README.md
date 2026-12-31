@@ -219,7 +219,7 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 
 A long reply being read in VS Code:
 
-<img src="assets/vscode-reading.png" alt="A reply being read in VS Code: the player's buttons, the sentence being read marked in blue and the rest dim, in a window with ▲ and ▼" width="560">
+<img src="assets/vscode-reading.png" alt="A reply being read in VS Code: the player's buttons, the sentence being read marked in blue, the rest in plain text with file names on a grey ground, in a window with ▲ and ▼" width="560">
 
 ### In a terminal
 
@@ -246,11 +246,11 @@ there.
 
 A long reply being read in a terminal:
 
-<img src="assets/terminal-reading.png" alt="A reply being read in a terminal: the player with its shortcut, the sentence being read marked and the rest dim, in a window with ▲ and ▼" width="760">
+<img src="assets/terminal-reading.png" alt="A reply being read in a terminal: the player with its shortcut, the sentence being read marked in yellow and the rest in plain text, in a window with ▲ and ▼" width="760">
 
 The `/readalong` panel during a reading:
 
-<img src="assets/terminal-panel.png" alt="The /readalong panel while a reply is read: its controls and the sentence being read, then the speed, auto-read, chime, voice, highlight, follow, unread and colour settings, and the voice's status" width="760">
+<img src="assets/terminal-panel.png" alt="The /readalong panel while a reply is read: the voice's status with Stop it and Report a problem, the reading's controls and the sentence being read, then the speed, auto-read, chime, voice, highlight, colour, follow and unread settings, and Advanced, folded" width="760">
 
 ### If your eyes are tired or weak
 
