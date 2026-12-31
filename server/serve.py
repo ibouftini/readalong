@@ -109,6 +109,8 @@ SESSION_TTL_S = 90.0
 # How long the voice waits after the last session went before it exits: a session opened again
 # meanwhile finds it ready.
 SESSION_GRACE_S = float(os.environ.get('READALONG_SESSION_GRACE_S') or 60)
+# After this long with nothing heard, the session heard last says its name again.
+NAME_AGAIN_S = float(os.environ.get('READALONG_NAME_AGAIN_S') or 600)
 # How many readings a microphone stopped are kept, so none of them sounds again.
 MIC_KEPT = 50
 EXIT_PORT_TAKEN = 3
@@ -1311,22 +1313,36 @@ class Service:
         # The Claude Code sessions that said they are open, by id: when each last said so.
         self.sessions: dict[str, float] = {}
         self.sessions_lock = threading.Lock()
+        # The name each goes by, as it is said: held in memory alone, and never logged.
+        self.names: dict[str, str] = {}
+        # The session whose words were heard last, and until when.
+        self.heard = ('', 0.0)
         self.had_session = False
         self.last_left = time.monotonic()
 
-    def session(self, body: dict[str, Any]) -> None:
-        """A session says it is open, or that it closed."""
+    def session(self, body: dict[str, Any]) -> dict[str, Any]:
+        """
+        A session says it is open and by what name, or that it closed. It is told how many are open,
+        whether another goes by its name, and whether its words were the last heard.
+        """
         name = str(body.get('session') or '')[:100]
         if name == '':
             raise Refused(400, 'session is missing')
         now = time.monotonic()
         with self.sessions_lock:
             if body.get('open') is False:
+                self.names.pop(name, None)
                 if self.sessions.pop(name, None) is not None:
                     self.last_left = now
             else:
                 self.sessions[name] = now
+                self.names[name] = str(body.get('name') or '')[:100].casefold()
                 self.had_session = True
+        count = self.open_sessions()
+        with self.sessions_lock:
+            shared = any(self.names.get(other) == self.names.get(name) for other in self.sessions if other != name)
+            last, until = self.heard
+        return {'sessions': count, 'shared': shared, 'last': last == name and now - until < NAME_AGAIN_S}
 
     def open_sessions(self) -> int:
         """How many sessions are open, forgetting those that went silent."""
@@ -1335,6 +1351,7 @@ class Service:
             for name, seen in list(self.sessions.items()):
                 if now - seen > SESSION_TTL_S:
                     del self.sessions[name]
+                    self.names.pop(name, None)
                     self.last_left = max(self.last_left, seen + SESSION_TTL_S)
             return len(self.sessions)
 
@@ -1425,6 +1442,8 @@ class Service:
                 raise Refused(404, 'no such clip', 'unknown-clip')
             path, seconds = clip.path, clip.ms / 1000
         play = self.voice.play(path, seconds, owner, wanted, body.get('overlay') is True)
+        if 'sound' not in body and play.state != 'failed':
+            self.heard = (str(body.get('session') or ''), time.monotonic() + seconds)
         return {'play': play.id, 'state': play.state, 'error': play.error}
 
     def wait(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -1517,10 +1536,9 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
                 return
             if route == '/v1/session':
                 try:
-                    service.session(body)
+                    return self.answer(200, service.session(body))
                 except Refused as err:
                     return self.fail(err.status, str(err), err.code)
-                return self.answer(200, {'sessions': service.open_sessions()})
             if not service.is_ready:
                 return self.fail(503, 'the voice is still loading', 'loading')
             owner = '' if is_open else str(body.get('owner') or '')

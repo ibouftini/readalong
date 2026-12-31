@@ -453,7 +453,7 @@ test('with several sessions open, it says in which project', ON, async ($, on) =
   const v = voice(on, clock, { sessions: 3 })
   await prompt($)
   await clock.advance(SETTLE + 2000)
-  expect(v.log()).toEqual(['In Read_along, Claude is waiting for your OK to run git.'])
+  expect(v.log()).toEqual(['In Read along, Claude is waiting for your OK to run git.'])
 })
 
 test('a project whose name cannot be said is left out', ON, async ($, on) => {

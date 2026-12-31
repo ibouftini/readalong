@@ -21,10 +21,11 @@
 import type { EngineInterface, SessionState, Timer } from 'claude-code'
 
 import { unreadLanguage, voiceOf } from './answers'
+import { nameToSay, UNSAYABLE } from './naming'
 import { settingNow } from './picks'
 import { chimeAlone, dropBetween, isReadingOn, isUnheard, makeClip, sayBetween } from './reader'
 import type { Line } from './reader'
-import { call, ensureUp, playOut, voiceStatus } from './service'
+import { call, ensureUp, playOut } from './service'
 import type { Settings } from './state'
 import { parse } from './text'
 
@@ -131,9 +132,7 @@ async function sayAlone($: $, s: Settings, w: Wait, clips: readonly string[]): P
 /** What is said, sentence by sentence, made easy to say by the rules a reply is read by. */
 async function linesFor($: $, s: Settings, w: Wait): Promise<Line[]> {
   const rules = await voiceOf($, s)
-  const status = await voiceStatus($)
-  // With one session open there is no doubt which it is, and its name would be noise.
-  const name = status.state === 'running' && status.sessions > 1 ? named(await $.session.root()) : undefined
+  const name = await nameToSay($, { always: true })
   // Two prompts at once, as a subagent's beside Claude's: which one shows is not known, so neither is named.
   const ask = asks.length === 1 ? asks[0] : undefined
   const questions = ask?.tool === 'AskUserQuestion' ? questionsIn(ask.input) : []
@@ -159,9 +158,6 @@ function wanted({ tool, input }: Ask): string {
   const connector = named((/^mcp__(?:claude_ai_)?(.+?)__/.exec(tool)?.[1] ?? '').replace(/_+/g, ' '))
   return connector === undefined ? '' : ` to use ${connector}`
 }
-
-/** A run of letters and digits too long to be words: a key, a token, an address. */
-const UNSAYABLE = /\S{25}|(?=\S*\d)\S{20}/
 
 /** The last name of a path, if it can be said: not one that is long, or may be a key. */
 function named(path: string): string | undefined {

@@ -88,7 +88,7 @@ class ServiceTest(unittest.TestCase):
         cls.url = f'http://127.0.0.1:{cls.port}'
         # The microphone records while this file exists.
         cls.mic = cls.data / 'mic-on'
-        cls.env = {**os.environ, 'READALONG_PLAYER': 'null', 'READALONG_IDLE_MINUTES': '5', 'READALONG_MIC': f'file:{cls.mic}'}
+        cls.env = {**os.environ, 'READALONG_PLAYER': 'null', 'READALONG_IDLE_MINUTES': '5', 'READALONG_SESSION_GRACE_S': '600', 'READALONG_MIC': f'file:{cls.mic}'}
         cls.env.pop('READALONG_TOKEN', None)
         cls.upstream = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
         threading.Thread(target=cls.upstream.serve_forever, daemon=True).start()
@@ -238,6 +238,23 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.wait(other['play'], 'another-answer'), 'done')
         self.assertIn(self.wait(reading['play'], 'reader'), ('playing', 'done'))
         self.ask('/v1/release', {'owner': 'reader'})
+
+    def test_no_name_of_a_session_is_written_down(self) -> None:
+        self.assertEqual(self.ask('/v1/session', {'session': 'one', 'open': True, 'name': 'Zanzibar'})[0], 200)
+        made = self.clip('Zanzibar.')
+        self.ask('/v1/claim', {'owner': 'named', 'yields': False})
+        _, play = self.ask('/v1/play', {'clip': made['clip'], 'owner': 'named', 'session': 'one'})
+        self.assertEqual(self.wait(play['play'], 'named'), 'done')
+        self.assertTrue(self.ask('/v1/session', {'session': 'one', 'open': True, 'name': 'Zanzibar'})[1]['last'])
+        # What goes wrong is logged without it too.
+        self.ask('/v1/clips', {'input': 'Zanzibar.', 'voice': 'missing', 'upstream': self.upstream_url})
+        self.ask('/v1/play', {'clip': 'none', 'owner': 'Zanzibar', 'session': 'one'})
+        self.ask('/v1/release', {'owner': 'named'})
+        self.ask('/v1/session', {'session': 'one', 'open': False})
+        kept = [path for path in self.data.rglob('*') if path.is_file()]
+        self.assertIn('server.log', [path.name for path in kept])
+        for path in kept:
+            self.assertNotIn(b'zanzibar', (str(path).encode() + path.read_bytes()).lower(), path)
 
     def test_a_reading_between_sentences_is_still_heard(self) -> None:
         self.ask('/v1/claim', {'owner': 'reader', 'yields': False})
@@ -704,6 +721,52 @@ class KeptTest(unittest.TestCase):
         self.clock.now += 150
         # Counted from when it was given up, 90 s after its last word: the voice exits at 60.
         self.assertEqual(self.service.alone_for(), 60)
+
+    def test_a_session_is_told_how_many_are_open_and_whether_another_has_its_name(self) -> None:
+        said = lambda session, name: self.service.session({'session': session, 'open': True, 'name': name})
+        self.assertEqual(said('a', 'shop'), {'sessions': 1, 'shared': False, 'last': False})
+        self.assertEqual(said('b', 'notes'), {'sessions': 2, 'shared': False, 'last': False})
+        self.assertTrue(said('c', 'Shop')['shared'], 'the same name to the ear')
+        self.assertTrue(said('a', 'shop')['shared'])
+        # Renamed, it shares its name no more, and neither does the other.
+        self.assertFalse(said('c', 'Paris tour')['shared'])
+        self.assertFalse(said('a', 'shop')['shared'])
+
+    def test_the_name_of_a_session_closed_or_gone_silent_is_forgotten(self) -> None:
+        self.service.session({'session': 'closed', 'name': 'shop'})
+        self.service.session({'session': 'killed', 'name': 'shop'})
+        self.service.session({'session': 'closed', 'open': False})
+        self.assertEqual(self.service.names, {'killed': 'shop'})
+        self.clock.now += 91
+        self.assertEqual(self.service.session({'session': 'open', 'name': 'shop'}), {'sessions': 1, 'shared': False, 'last': False})
+        self.assertEqual(self.service.names, {'open': 'shop'})
+
+    def test_the_session_heard_last_is_the_one_whose_words_sounded_until_ten_minutes_of_silence(self) -> None:
+        is_last = lambda session: self.service.session({'session': session, 'name': session})['last']
+        made = self.service.clips.add(('Hi.', 'v', 1.0, ''), silence(2000), [])
+        played = unittest.mock.Mock(id='1', state='playing', error='')
+        with unittest.mock.patch.object(self.service.voice, 'play', return_value=played) as play:
+            self.service.play({'clip': made.id, 'owner': 'o', 'session': 'a'})
+            self.assertEqual((is_last('a'), is_last('b')), (True, False))
+            # Neither a chime, nor a sentence refused or that failed, is words heard.
+            with unittest.mock.patch.object(self.serve, 'chime_path', return_value=made.path):
+                self.service.play({'sound': 'rise', 'owner': 'o', 'session': 'b', 'overlay': True})
+            play.side_effect = self.serve.Refused(409, 'another reading is being heard', 'not-heard')
+            with self.assertRaises(self.serve.Refused):
+                self.service.play({'clip': made.id, 'owner': 'o', 'session': 'b'})
+            play.side_effect, played.state = None, 'failed'
+            self.service.play({'clip': made.id, 'owner': 'o', 'session': 'b'})
+            self.assertEqual((is_last('a'), is_last('b')), (True, False))
+            # Counted from the end of the sentence, which lasts two seconds.
+            self.clock.now += 601
+            self.assertTrue(is_last('a'))
+            self.clock.now += 2
+            self.assertFalse(is_last('a'))
+            # A session on an earlier version does not say which it is: the voice has passed to it all the same.
+            played.state = 'playing'
+            self.service.play({'clip': made.id, 'owner': 'o', 'session': 'a'})
+            self.service.play({'clip': made.id, 'owner': 'o'})
+            self.assertFalse(is_last('a'))
 
     def test_one_sentence_is_made_at_a_time(self) -> None:
         # The voice's engine uses every core, and espeak-ng cannot read two sentences at once.

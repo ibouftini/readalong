@@ -78,6 +78,9 @@ export async function hasOwnServer($: $, s: Settings): Promise<boolean> {
   return p === null || isOwnServer(s, p)
 }
 
+/** This session, as the voice knows it: told with every request, so it knows whose words were last heard. */
+const SESSION = crypto.randomUUID()
+
 export type Answer = { ok: true; data: Record<string, unknown> } | { ok: false; status: number; code: string; error: string }
 
 /** Asks the service `route` with `body`; never rejects. */
@@ -93,7 +96,7 @@ export async function call($: $, route: string, body: Record<string, unknown>): 
       response = await $.http.fetch(`${p.url}${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Readalong-Token': token },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ session: SESSION, ...body }),
       })
     } catch {
       return { ok: false, status: 0, code: 'down', error: `the readalong voice does not answer at ${p.url}` }
@@ -279,12 +282,12 @@ export function installCommand($: $, p: Place, withModel: boolean, isAnyway: boo
 }
 
 /**
- * Tells the service this session is open, or that it closed. The service lives as long as the
+ * Tells the service this session closed; `sayWho` (naming.ts) says it is open. The service lives as long as the
  * sessions that say so, and a minute longer: one that stops saying it (closed, or killed) counts
  * as gone after 90 seconds. Never starts the service, and never rejects.
  */
-export async function sayOpen($: $, session: string, isOpen: boolean): Promise<void> {
-  await call($, '/v1/session', { session, open: isOpen })
+export async function sayClosed($: $): Promise<void> {
+  await call($, '/v1/session', { open: false })
 }
 
 /** What the voice is doing, for the `/readalong` panel: running, and since when, or why not. */

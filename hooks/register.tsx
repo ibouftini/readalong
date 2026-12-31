@@ -5,11 +5,12 @@ import { noteAsk, noteState, withdraw } from './alert'
 import { beginAgain, isEngineLine, noteFinished, unreadLanguage, voiceOf, whyUnread } from './answers'
 import { redrawInstall } from './install'
 import { playOrPause, tellOfShortcut } from './keys'
+import { nameToSay, noteTitle, sayWho } from './naming'
 import { drawPanel, openPanel, PANEL } from './panel'
 import { restorePicks, settingNow } from './picks'
-import { chimeReady, reset, start, stop } from './reader'
+import { chimeReady, makeName, reset, start, stop } from './reader'
 import { drawReply } from './reply'
-import { ensureUp, sayOpen, warmUp } from './service'
+import { ensureUp, sayClosed, warmUp } from './service'
 import { settingsFrom } from './state'
 import type { Settings } from './state'
 import { markOf, parse } from './text'
@@ -37,8 +38,6 @@ async function renew($: EngineInterface, s: Settings) {
 export const register: Register = (on, options) => {
   const s = settingsFrom(options)
 
-  /** This session, as it tells the voice it is open: the voice lives as long as the sessions that use it. */
-  const session = crypto.randomUUID()
   let beat: { cancel: () => void } | undefined
 
   on('session.start', async ($, e, next) => {
@@ -47,9 +46,9 @@ export const register: Register = (on, options) => {
     // session is open, and keep saying so every 30 seconds.
     void warmUp($, s)
       .catch(() => undefined)
-      .then(() => sayOpen($, session, true))
+      .then(() => sayWho($))
     beat?.cancel()
-    beat = $.clock.every(30_000, () => void sayOpen($, session, true))
+    beat = $.clock.every(30_000, () => void sayWho($))
     void $.command
       .register({
         name: PANEL,
@@ -62,6 +61,16 @@ export const register: Register = (on, options) => {
     return started
   })
 
+  // The name the person gave the session, however they gave it.
+  on('classic.SessionStart', ($, e, next) => {
+    noteTitle(e.session_title)
+    return next(e)
+  })
+  on('classic.UserPromptSubmit', ($, e, next) => {
+    noteTitle(e.session_title)
+    return next(e)
+  })
+
   // /clear, /resume and /branch end the session and empty its state, and start none: without this,
   // the speed, the voice and every other pick would go back to the configured ones, and the voice
   // would take this session for closed.
@@ -69,8 +78,8 @@ export const register: Register = (on, options) => {
     // The last answer goes with the conversation it was in.
     beginAgain(e.source === 'clear')
     beat?.cancel()
-    beat = $.clock.every(30_000, () => void sayOpen($, session, true))
-    void sayOpen($, session, true)
+    beat = $.clock.every(30_000, () => void sayWho($))
+    void sayWho($)
     await renew($, s)
     return next(e)
   })
@@ -83,7 +92,11 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     if (e.agentId === undefined) {
       void Promise.all([settingNow($, s, 'autoRead'), settingNow($, s, 'chime')])
-        .then(([isRead, chime]) => (isRead || chime !== 'off' ? ensureUp($, s) : null))
+        .then(async ([isRead, chime]) => {
+          const isUp = (isRead || chime !== 'off') && (await ensureUp($, s)) === null
+          // The name too, for an answer read next: the voice keeps it, so it is made while Claude works.
+          if (isUp && isRead) await makeName($, s, nameToSay($, { always: true }))
+        })
         .catch(() => undefined)
     }
     return started
@@ -133,7 +146,7 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     beat?.cancel()
     // All at once: the session's end allows little time.
-    await Promise.all([stop($).catch(() => undefined), withdraw($).catch(() => undefined), sayOpen($, session, false).catch(() => undefined)])
+    await Promise.all([stop($).catch(() => undefined), withdraw($).catch(() => undefined), sayClosed($).catch(() => undefined)])
     return next(e)
   })
 

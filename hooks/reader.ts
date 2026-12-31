@@ -28,6 +28,7 @@ import type { EngineInterface, Timer } from 'claude-code'
 
 import type { Phase } from '../types'
 import { offerInstall } from './install'
+import { nameToSay } from './naming'
 import type { Spoken } from './language'
 import { pick, settingNow, settingsNow } from './picks'
 import { call, ensureUp, isOwnServer, place, playOut } from './service'
@@ -106,6 +107,8 @@ type Run = {
   /** Settled once the reading is over and the voice let go: whether it was read to its end. */
   ended: Promise<boolean>
   end: (isWhole: boolean) => void
+  /** The clip of this session's name, said before an answer read automatically when another session was heard last. */
+  name?: Promise<string | undefined>
   /** What is to be said before its next sentence, if anything. */
   aside?: Aside
 }
@@ -291,6 +294,8 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     if (isPaused(r)) return false
+    // Asked with the claim, not after it, so it holds up nothing; an answer is read without it if it fails.
+    const name = makeName($, r.s, nameToSay($)).catch(() => undefined)
     const claimed = await call($, '/v1/claim', { owner: r.owner, yields: true, ignores_mic: !(await settingNow($, r.s, 'micPause')) })
     const isGranted = claimed.ok && claimed.data.granted === true
     if (r.isClosed || isPaused(r)) {
@@ -310,6 +315,7 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     r.isClaimed = true
+    r.name = name
     if (r.phase === 'starting') r.phase = 'loading'
     return true
   } finally {
@@ -484,6 +490,13 @@ async function loop($: $, r: Run) {
       const chimed = await playing($, r, token, await call($, '/v1/play', { sound, owner: r.owner, player: r.s.player }))
       if (chimed === 'taken') return void (await yieldTo($, r))
       if (chimed === 'mic') return void (await giveWay($, r))
+    }
+    const name = await r.name
+    r.name = undefined
+    if (name !== undefined) {
+      void clip($, r, r.index, r.speed, r.voice)
+      // An alert that came meanwhile says the name itself.
+      r.aside ??= { clips: [name], isSounding: false, settle: () => {} }
     }
     let lost = -1
     while (!r.isClosed && !isPaused(r)) {
@@ -697,6 +710,25 @@ export async function makeClip($: $, s: Settings, line: Line | undefined, speed:
       ? { voice, upstream: s.server }
       : { voice: voiceFor(line?.language ?? 'en', voice), lang: line?.language ?? 'en', ...(line?.english.length ? { english: line.english } : {}) }),
   })
+}
+
+/** The name being made now: an answer that comes meanwhile waits for it, not for one more behind its first sentence. */
+let naming: { key: string; clip: Promise<string | undefined> } | undefined
+
+/** The clip of a session's name, in the voice picked for English; undefined when there is no name to say, or it cannot be made. */
+export async function makeName($: $, s: Settings, name: Promise<string | undefined>): Promise<string | undefined> {
+  const speech = await name
+  if (speech === undefined) return undefined
+  const [speed, voice] = [await settingNow($, s, 'speed'), await settingNow($, s, 'voice')]
+  const key = `${speech}@${speed}@${voice}`
+  if (naming?.key === key) return naming.clip
+  const clip = makeClip($, s, { speech: `${speech}.`, language: 'en', english: [] }, speed, voice, '').then(made => (made.ok ? String(made.data.clip) : undefined))
+  naming = { key, clip }
+  try {
+    return await clip
+  } finally {
+    if (naming?.clip === clip) naming = undefined
+  }
 }
 
 async function synthesize($: $, r: Run, job: Job): Promise<Clip> {

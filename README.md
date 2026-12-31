@@ -182,8 +182,9 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **What an alert says.** Only the name of the program, file or connector, never the rest of a command,
   so read the prompt before you accept. If a command does more than run one program, you just hear "to
   run a command". A short question is read out, in its own language. When several sessions are open,
-  the alert starts with the project's folder name. It never talks over a reading: it comes between two
-  sentences, or once another session's reading or your microphone is done.
+  the alert starts with the session's name: "In shop, Claude is waiting". It never talks over a
+  reading: it comes between two sentences, or once another session's reading or your microphone is
+  done.
 - **Voices.** Heart (American woman), Emma (British woman) and Michael (American man) are three of
   the English voices of Kokoro, the voice model readalong uses. Pick one and it says its name. During
   a reading, the current sentence is read again in the new voice instead.
@@ -207,6 +208,10 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   dictation does, but it holds automatic reading for a minute at most: an answer that finishes later
   in a long dictation may be read while macOS mutes it.
 - **Several sessions.** If Claude Code is open in several projects, only one answer is read at a time.
+  When the voice passes from one session to another, it first says which one is speaking: "shop." This
+  is the project's folder name, or the title on the session's tab when two open sessions share a
+  name. To change what is said, rename the session, with `/rename` for example: the new name is used
+  from your next message.
 
 A long reply being read in VS Code:
 
