@@ -87,7 +87,12 @@ function voice(on: On, clock: MockClock, given: { sessions?: number; isInstalled
     }
     if (route === '/v1/play') {
       if (hushed.has(owner)) return answer({ code: 'mic', error: 'a microphone records' }, 409)
-      if (owner !== v.heard) return answer({ code: 'not-heard', error: 'another is heard' }, 409)
+      if (body.overlay !== true && owner !== v.heard) return answer({ code: 'not-heard', error: 'another is heard' }, 409)
+      // One that sounds over what is heard is no one's turn, and no one waits for its end.
+      if (body.overlay === true) {
+        sounds.push({ name: String(body.sound), owner, state: 'done', endsAt: 0, wake: () => {}, ended: Promise.resolve() })
+        return answer({ play: String(sounds.length - 1), state: 'playing' })
+      }
       let wake = () => {}
       const ended = new Promise<void>(resolve => (wake = resolve))
       sounds.push({ name: String(body.clip), owner, state: 'playing', endsAt: clock.now() + 2000, wake, ended })
@@ -320,7 +325,61 @@ test('with the microphone ignored, it is said all the same', { ...SLOW, options:
   expect(v.log().length).toBe(1)
 })
 
-test('off, as it is until turned on, nothing is said and the voice is not asked', SLOW, async ($, on) => {
+test('off, with auto-read off, the chime rings as the prompt opens, and once only', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  await prompt($)
+  await clock.advance(SETTLE)
+  expect(v.log()).toEqual(['rise'])
+  await clock.advance(3 * AGAIN)
+  expect(v.log()).toEqual(['rise'])
+  await $.session.state(BUSY)
+  await prompt($, asking('Which one?'), QUESTION)
+  await clock.advance(SETTLE + 2000)
+  expect([v.log(), v.heard, v.toasts]).toEqual([['rise', 'rise'], null, []])
+})
+
+test('no chime for a prompt answered at once, nor for a dialog the person opened', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  await prompt($)
+  await clock.advance(SETTLE - 100)
+  await $.session.state(BUSY)
+  await clock.advance(AGAIN)
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+  await clock.advance(AGAIN)
+  expect([v.log(), v.routes]).toEqual([[], []])
+})
+
+test('while a microphone records the chime waits, and rings once it is over if the prompt still waits', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  v.isMicOn = true
+  await prompt($)
+  await clock.advance(20_000)
+  expect(v.log()).toEqual([])
+  v.isMicOn = false
+  await clock.advance(7000)
+  expect(v.log()).toEqual(['rise'])
+  v.isMicOn = true
+  await $.session.state(BUSY)
+  await prompt($)
+  await clock.advance(20_000)
+  await $.session.state(BUSY)
+  v.isMicOn = false
+  await clock.advance(AGAIN)
+  expect(v.log()).toEqual(['rise'])
+})
+
+test('with auto-read on and the alert off, a prompt makes no sound', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  await prompt($)
+  await clock.advance(AGAIN)
+  expect([v.log(), v.routes]).toEqual([[], []])
+})
+
+test('the alert and the chime both off, nothing is said and the voice is not asked', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await prompt($)

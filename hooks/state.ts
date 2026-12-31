@@ -53,7 +53,8 @@ export function voiceName(id: string): string {
 }
 
 /**
- * What sounds before an answer is read automatically: `rise`, two quick notes going up; `ripple`, a
+ * What sounds before an answer is read automatically and, with auto-read off, alone, when the
+ * session calls: its answer is ready, or Claude waits. `rise`, two quick notes going up; `ripple`, a
  * short run of notes; `chord`, one low chord; or nothing. The service holds each by the same name.
  */
 export const CHIMES = ['rise', 'ripple', 'chord', 'off'] as const

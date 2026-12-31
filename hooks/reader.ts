@@ -420,8 +420,12 @@ export async function stop($: $) {
   await leave($)
 }
 
+/** How many times the listener stopped or moved on, which a chime still waiting for the voice to start gives way to. */
+let leaves = 0
+
 /** Ends the reading because the listener moved on: nothing after it is silenced. */
 export async function leave($: $) {
+  leaves += 1
   if (run !== null) await close($, run)
 }
 
@@ -729,6 +733,32 @@ async function reach($: $, r: Run, token: number, word: number) {
 /** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
 async function chimeOver($: $, s: Settings, sound: Chime, owner: string) {
   await call($, '/v1/play', { sound, owner, overlay: true, player: s.player })
+}
+
+/**
+ * Has the chime picked, if any, say alone that this session calls, for someone at work in another:
+ * over whatever is read, which goes on. `isDue` is asked last, as a voice that had stopped takes
+ * seconds to start. False when a microphone records, which hears no chime.
+ */
+export async function chimeAlone($: $, s: Settings, isDue: () => boolean): Promise<boolean> {
+  const sound = await settingNow($, s, 'chime')
+  if (sound === 'off' || (await ensureUp($, s)) !== null) return true
+  // Only a claim says whether a microphone records. It is given back at once: a chime is no one's turn.
+  const owner = crypto.randomUUID()
+  const claimed = await call($, '/v1/claim', { owner, yields: true, ignores_mic: !(await settingNow($, s, 'micPause')) })
+  if (claimed.ok && claimed.data.granted === true) await call($, '/v1/release', { owner })
+  if (!claimed.ok || claimed.data.reason === 'mic') return false
+  if (isDue()) await chimeOver($, s, sound, owner)
+  return true
+}
+
+/**
+ * Has the chime alone say that the answer with text `mark` is ready, with auto-read off. Not one
+ * being read already, played by hand before it was all written, nor once the person has moved on.
+ */
+export async function chimeReady($: $, s: Settings, mark: string) {
+  const asOf = leaves
+  if (run?.mark !== mark) await chimeAlone($, s, () => asOf === leaves)
 }
 
 /** How many chimes have been picked, so one still waiting for the voice to start gives way to a later pick. */

@@ -169,7 +169,12 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   answer is ready, the update ends with its current sentence. Stop silences the updates until the
   answer.
 - **Chime.** Pick **Rise** (two quick notes going up), **Ripple** (a short run of notes), **Chord**
-  (one low chord) or **Off**. You hear each one as you pick it.
+  (one low chord) or **Off**. You hear each one as you pick it. It is Rise until you change it.
+- **Chime without auto-read.** The chime and auto-read are two separate switches. With auto-read off,
+  the chime plays alone when an answer is ready, and when a permission prompt or a question is waiting
+  for you. So if you work in several sessions at once, you hear that one of them needs you. The chime
+  is the same for every session: it does not say which one. If **Alert** is on, the voice tells you
+  about prompts instead.
 - **Alert.** To be called when Claude is waiting for you, open **Advanced** in the gear menu and turn
   **Alert** on. When a permission prompt or a question opens, the voice says so within a few seconds:
   "Claude is waiting for your OK to run git." It stops as soon as you answer. If you don't, it calls
@@ -306,7 +311,7 @@ after picking it in the menu, the `/config` value is the one used.
 | `autoRead` | `false` | Read each answer when Claude finishes it |
 | `readUpdates` | `false` | With `autoRead`, also read what Claude writes between two steps while it works |
 | `alert` | `false` | Say aloud that Claude is waiting, when a permission prompt or a question opens |
-| `chimeSound` | `rise` | The chime before an answer is read automatically, or when an answer is ready while another is being read: `rise`, `ripple`, `chord`, or `off` |
+| `chimeSound` | `rise` | The chime: `rise`, `ripple`, `chord`, or `off`. With `autoRead`, it plays before each answer, or alone for an answer that is ready while another is being read. Without, it plays alone when an answer is ready or Claude is waiting for you |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |
@@ -335,8 +340,8 @@ is running, for how long and for how many sessions. It can also stop it.
 
 | | |
 |---|---|
-| **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read on, it also starts when Claude begins an answer, if it had stopped, so the answer is heard as soon as it ends. With the alert on, it also starts when there is an alert to say. Opening VS Code or a terminal without Claude Code does not start it. |
-| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
+| **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read or the chime on, it also starts when Claude begins an answer, if it had stopped, so you hear it as soon as the answer ends. With the alert on, it also starts when there is an alert to say. Opening VS Code or a terminal without Claude Code does not start it. |
+| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read and no chime (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
 | **Uses** | About 800 MB of memory while it runs. It uses the processor only while it makes speech. |
 | **Listens** | Only on your own computer, at `127.0.0.1:8881` (set `READALONG_PORT` to change the port). Playing sound needs a key stored in its folder, which only your user can read, so a web page or another user on the computer cannot make it speak. Without the key, a program can only ask whether the voice is running, or have text turned into a sound file. |
 | **Sends** | Nothing. If you set `server` to a speech server of your own, the text to be read is sent to that address. |

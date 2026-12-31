@@ -588,8 +588,9 @@ test("a subagent's messages are never read", ALL, async ($, on) => {
 
 for (const [name, options, heard] of [
   ['auto-read on, as before there were updates: answers alone', { autoRead: true }, ['rise', A1, A2]],
-  ['auto-read off: nothing, whatever the other setting says', { autoRead: false, readUpdates: true }, []],
-  ['nothing set: nothing', {}, []],
+  ['auto-read off: nothing is read, whatever the other setting says, and the chime alone says the answer is ready', { autoRead: false, readUpdates: true }, ['rise (over)']],
+  ['nothing set: the chime alone', {}, ['rise (over)']],
+  ['auto-read and the chime off: nothing', { autoRead: false, readUpdates: true, chimeSound: 'off' }, []],
 ] as const) {
   test(`from /config, ${name}`, { ...SLOW, options }, async ($, on) => {
     const clock = mock.clock(on)
@@ -612,7 +613,7 @@ async function chosen(ui: Drawing) {
 
 for (const [kept, word, heard] of [
   [true, 'Answers', ['rise', A1, A2]],
-  [false, 'Off', []],
+  [false, 'Off', ['rise (over)']],
 ] as const) {
   test(`auto-read kept as ${kept} by an earlier version is ${word} in the menu, and reads the same`, { ...SLOW, options: { autoRead: !kept } }, async ($, on) => {
     const clock = mock.clock(on)

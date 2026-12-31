@@ -7,7 +7,7 @@ import { redrawInstall } from './install'
 import { playOrPause, tellOfShortcut } from './keys'
 import { drawPanel, openPanel, PANEL } from './panel'
 import { restorePicks, settingNow } from './picks'
-import { reset, start, stop } from './reader'
+import { chimeReady, reset, start, stop } from './reader'
 import { drawReply } from './reply'
 import { ensureUp, sayOpen, warmUp } from './service'
 import { settingsFrom } from './state'
@@ -75,15 +75,15 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // With auto-read on, the voice is made ready while the model works, so the answer is heard as
-  // soon as it ends: a voice stopped by its idle timer takes seconds to start, which a turn
-  // nearly always outlasts. Nothing when the voice is up, but a look at it.
+  // With auto-read or the chime on, the voice, which plays both, is made ready while the model
+  // works, so it is heard as soon as the answer ends: a voice stopped by its idle timer takes
+  // seconds to start, which a turn nearly always outlasts. Nothing when the voice is up, but a look at it.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) beginTurn(e.turnId, update => hearUpdate($, s, update))
     const started = await next(e)
     if (e.agentId === undefined) {
-      void settingNow($, s, 'autoRead')
-        .then(isOn => (isOn ? ensureUp($, s) : null))
+      void Promise.all([settingNow($, s, 'autoRead'), settingNow($, s, 'chime')])
+        .then(([isRead, chime]) => (isRead || chime !== 'off' ? ensureUp($, s) : null))
         .catch(() => undefined)
     }
     return started
@@ -101,14 +101,17 @@ export const register: Register = (on, options) => {
 
   // Auto-read: when the model has answered, read the answer at once, in the block it is drawn in;
   // one not drawn yet in its final form is read all the same, and its block shows the player
-  // once drawn.
+  // once drawn. With auto-read off, the chime alone says that the answer is ready.
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
     if (e.agentId === undefined) dropUpdates()
     if (e.agentId !== undefined || e.reason !== 'answer' || e.answer.trim() === '') return ended
     const id = await noteFinished($, e.answer)
     const now = await restorePicks($, s)
-    if (!now.autoRead) return ended
+    if (!now.autoRead) {
+      void chimeReady($, s, markOf(e.answer)).catch(() => undefined)
+      return ended
+    }
     // An answer in a language readalong has no voice for is not read with another's.
     const language = await unreadLanguage($, s, e.answer)
     if (language !== null) {

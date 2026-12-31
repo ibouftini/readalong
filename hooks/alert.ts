@@ -4,6 +4,9 @@
 // be called. It is said once, once more if it still waits minutes later, and taken back the moment
 // it is answered, even mid-word.
 //
+// With the alert and auto-read both off, the chime rings instead, once, if one is picked: it says
+// that this session calls, to someone at work in another.
+//
 // It waits its turn: said between two sentences of this session's own reading, which goes on after
 // it, and once the voice is free when another session is read or a microphone records.
 //
@@ -19,7 +22,7 @@ import type { EngineInterface, SessionState, Timer } from 'claude-code'
 
 import { unreadLanguage, voiceOf } from './answers'
 import { settingNow } from './picks'
-import { dropBetween, isReadingOn, isUnheard, makeClip, sayBetween } from './reader'
+import { chimeAlone, dropBetween, isReadingOn, isUnheard, makeClip, sayBetween } from './reader'
 import type { Line } from './reader'
 import { call, ensureUp, playOut, voiceStatus } from './service'
 import type { Settings } from './state'
@@ -88,7 +91,7 @@ function later($: $, s: Settings, w: Wait, ms: number) {
 async function callOut($: $, s: Settings, w: Wait) {
   // A dialog that asks nothing for Claude is the person's own, such as /config: they are there.
   if (w.reason === 'dialog open' && asks.length === 0) return
-  if (!(await settingNow($, s, 'alert'))) return
+  if (!(await settingNow($, s, 'alert'))) return ring($, s, w)
   if (w.isOver || (await ensureUp($, s)) !== null) return
   const [speed, voice, lines] = await Promise.all([settingNow($, s, 'speed'), settingNow($, s, 'voice'), linesFor($, s, w)])
   const clips: string[] = []
@@ -102,6 +105,13 @@ async function callOut($: $, s: Settings, w: Wait) {
   if (w.isOver || (isSaid && w.isSaid)) return
   later($, s, w, isSaid ? AGAIN_MS : RETRY_MS)
   w.isSaid ||= isSaid
+}
+
+/** Rings the chime for a prompt that is not said, with auto-read off; once a microphone is done, if one records. */
+async function ring($: $, s: Settings, w: Wait) {
+  if (await settingNow($, s, 'autoRead')) return
+  const isRung = w.isOver || (await chimeAlone($, s, () => !w.isOver))
+  if (!isRung && !w.isOver) later($, s, w, RETRY_MS)
 }
 
 /** Says `clips` with nothing being read here; false when the voice is another session's, or a microphone records. */

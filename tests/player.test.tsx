@@ -1817,15 +1817,101 @@ test('auto-read and the chime turned off in the menu apply to the next answer', 
   await ui.unmount()
 })
 
-test('with auto-read off, a finished answer is not read', { ...SLOW, options: { autoRead: false } }, async ($, on) => {
+test('with auto-read and the chime both off, a finished answer makes no sound', { ...SLOW, options: { autoRead: false, chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
   on('turn.complete', (_, e) => ({ text: e.answer }))
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
-  expect(host.said).toEqual([])
+  await clock.advance(5000)
+  expect([host.said, host.played, host.listed]).toEqual([[], [], []])
   expect(await isIdle(ui)).toBe(true)
+  await ui.unmount()
+})
+
+test('auto-read and the chime are two switches: each of the four ways they stand, picked in the menu', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await press(ui, 'settings')
+  const A2 = 'It has two sentences.'
+  for (const [autoRead, chime, sounds] of [
+    ['Off', 'Off', []],
+    ['Off', 'Chord', ['chord (over)']],
+    ['Answers', 'Off', [heard(A1), heard(A2)]],
+    ['Answers', 'Chord', ['chord', heard(A1), heard(A2)]],
+    ['Off', 'Chord', ['chord (over)']],
+  ] as const) {
+    await press(ui, `autoRead:${autoRead}`)
+    await press(ui, `chime:${chime}`)
+    // One changes nothing of the other.
+    expect([await chosen(ui, 'autoRead', ['Answers', 'All', 'Off']), await chosen(ui, 'chime', CHIMES)]).toEqual([autoRead, chime])
+    await clock.advance(1000)
+    host.played.length = 0
+    // A subagent's answer is not Claude's to the person.
+    await $.turn.complete({ ...answered(ANSWER), agentId: 'agent-1' })
+    await $.turn.complete(answered(ANSWER))
+    await clock.advance(5000)
+    expect([autoRead, chime, host.played, host.toasts]).toEqual([autoRead, chime, [...sounds], []])
+  }
+  await ui.unmount()
+})
+
+test('with auto-read off, the chime sounds over a reading, here or in another session, and leaves it be', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(5000)
+  expect(host.played).toEqual([heard(S1), 'rise (over)', heard(S2), heard(S3_SAID)])
+  host.takeOver()
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(5000)
+  expect(host.played.slice(4)).toEqual(['rise (over)'])
+  await ui.unmount()
+})
+
+test('with auto-read off, an answer being read already, played by hand, is not chimed', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await $.turn.complete(answered(TEXT))
+  await clock.advance(5000)
+  expect(host.played).toEqual([heard(S1), heard(S2), heard(S3_SAID)])
+  await ui.unmount()
+})
+
+for (const [micPause, sounds] of [[true, []], [false, ['rise (over)']]] as const) {
+  test(`with auto-read off, while a microphone records, the chime is ${micPause ? 'silent' : 'heard if the microphone is ignored'}`, { ...SLOW, options: { micPause } }, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    const host = fakeMachine(on, clock)
+    host.setMic(true)
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    await $.turn.complete(answered(ANSWER))
+    await clock.advance(5000)
+    expect(host.played).toEqual([...sounds])
+  })
+}
+
+test('with the voice not installed and auto-read off, the chime is silent and offers nothing', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isInstalled: false })
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(5000)
+  expect([host.played, host.toasts, await isIdle(ui)]).toEqual([[], [], true])
   await ui.unmount()
 })
 
@@ -1978,7 +2064,7 @@ const PANEL = {
   props: { title: 'readalong', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} },
 } as const
 
-test('/readalong reads the last answer by keyboard, and shows the sentence being read', SLOW, async ($, on) => {
+test('/readalong reads the last answer by keyboard, and shows the sentence being read', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -2217,7 +2303,7 @@ test('a message the person sends closes the panel, but /readalong itself leaves 
   await ui.unmount()
 })
 
-test('a lone letter goes to Claude in a terminal too, whatever was picked when it worked the player; the shortcut is told once', SLOW, async ($, on) => {
+test('a lone letter goes to Claude in a terminal too, whatever was picked when it worked the player; the shortcut is told once', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   // As kept up to 0.3.0 by someone who had turned the letters off, then on again.
   mock.store(on, { letters: { value: true, configured: true } })
@@ -2652,7 +2738,25 @@ test('with auto-read on, the voice is started when a turn begins, so its answer 
   await ui.unmount()
 })
 
-test('with auto-read off, a turn beginning leaves a stopped voice stopped', SLOW, async ($, on) => {
+test('with auto-read off and the chime on, a turn that begins starts a stopped voice; a message sent before it is up means no chime', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { isUp: false, startMs: 3000 })
+  takesMessages(on)
+  on('turn.start', () => ({ turnId: 'turn-1' }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.turn.start(turnStarted)
+  await clock.advance(1000)
+  await $.turn.complete(answered(ANSWER))
+  await $.prompt.submit({ text: 'And now this', origin: { kind: 'composer' }, wait: false })
+  await clock.advance(5000)
+  expect([host.state.isUp, host.played]).toEqual([true, []])
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(10)
+  expect(host.played).toEqual(['rise (over)'])
+})
+
+test('with auto-read and the chime off, a turn beginning leaves a stopped voice stopped', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { isUp: false })

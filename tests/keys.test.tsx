@@ -19,7 +19,7 @@ const hooks: Array<{ event: string; matcher: Record<string, unknown>; hook: Hook
 const collect = (event: string, ...rest: [Hook] | [Record<string, unknown>, Hook]) => {
   hooks.push(rest.length === 1 ? { event, matcher: {}, hook: rest[0] } : { event, matcher: rest[0], hook: rest[1] })
 }
-register(collect as unknown as On, {})
+register(collect as unknown as On, { chimeSound: 'off' })
 
 const hookOn = (event: string) => hooks.find(h => h.event === event)!.hook
 
