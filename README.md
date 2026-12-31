@@ -162,7 +162,8 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   readalong remembers that choice. In a terminal, it is also under **Advanced** in the settings.
 - **Auto-read.** Pick **Answers** in the gear menu to have each answer read when Claude finishes it.
   A short chime plays first. An answer that finishes while you listen to another one does not cut it
-  off: you hear its chime, and you can play it afterwards.
+  off: you hear its chime, and you can play it afterwards. An answer with nothing to read, such as one
+  that is only code, has its chime alone.
 - **While Claude works.** Pick **All** under Auto-read to also hear what Claude writes between two
   steps, such as "I found the bug, now fixing it". These updates have no chime. If Claude writes
   faster than the voice reads, you hear the newest update next, and the others are skipped. When the
@@ -185,6 +186,10 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   the alert starts with the session's name: "In shop, Claude is waiting". It never talks over a
   reading: it comes between two sentences, or once another session's reading or your microphone is
   done.
+- **When Claude stops on an error.** With auto-read or **Alert** on, the voice says so: "Claude has
+  reached a limit." or "Claude's answer was cut off. Write continue to get the rest." With only a
+  chime on, you hear a short falling sound instead of the chime. You are told once, until Claude
+  answers again. When you stop Claude yourself, you hear nothing.
 - **Voices.** Heart (American woman), Emma (British woman) and Michael (American man) are three of
   the English voices of Kokoro, the voice model readalong uses. Pick one and it says its name. During
   a reading, the current sentence is read again in the new voice instead.
@@ -345,7 +350,7 @@ any other setting, so readalong cannot tell if you chose them.
 | `autoRead` | `false` | Read each answer when Claude finishes it |
 | `readUpdates` | `false` | With `autoRead`, also read what Claude writes between two steps while it works |
 | `alert` | `false` | Say aloud that Claude is waiting, when a permission prompt or a question opens |
-| `chimeSound` | `auto` | The chime: `rise`, `ripple`, `chord`, or `off`. `auto` is `rise` with `autoRead`, and `off` without. With `autoRead`, the chime plays before each answer, or alone for an answer that is ready while another is being read. Without, one you choose plays alone when an answer is ready or Claude is waiting for you |
+| `chimeSound` | `auto` | The chime: `rise`, `ripple`, `chord`, or `off`. `auto` is `rise` with `autoRead`, and `off` without. With `autoRead`, the chime plays before each answer, or alone for an answer that is ready while another is being read. Without, one you choose plays alone when an answer is ready or Claude is waiting for you, and a falling sound plays if Claude stops on an error |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |
@@ -406,16 +411,51 @@ calls the Claude model.
 - **No loudspeaker button.** It only appears in sessions started after the install, so start a
   new Claude Code session. A reply that is only code or tables has none. Run `/plugin` to check that
   readalong is listed and enabled.
-- **The install stops.** The message above the reply explains why and offers to try again. An
-  interrupted download of the voice model resumes where it stopped. To see every step, run the setup
-  script from a terminal instead.
+- **A box above the reply.** When something goes wrong, readalong says there what happened and what to
+  do. **Report** shows a short text that helps to find the cause.
+- **The install stops.** The box above the reply offers to try again. An interrupted download of the
+  voice model resumes where it stopped. To see every step, run the setup script from a terminal instead.
 - **No sound.** If you work over SSH or in a container, see [Systems](#systems). The voice logs what
   it does in `server.log`, in its folder (see
   [What runs on your computer](#what-runs-on-your-computer)). On Linux, check that `pw-play`,
   `paplay`, `aplay` or `ffplay` is installed.
 
-When you report a problem, please include your system, the message shown above the reply, and the
-last lines of `server.log`.
+**To report a problem**, press **Report** in that box, or **Report a problem** in `/readalong` if there
+is no box. You see the text before you share it: versions, your system, readalong's settings, whether
+the voice works, and the codes of the problems met in this session. It never holds what Claude or you
+wrote, a file path, a name or an address. Nothing is sent by itself: press **Copy**, then **Open a
+GitHub issue**. Paste the text in the form there, if it is not in it already, and post it or not.
+
+<details>
+<summary><b>The codes in a report</b></summary>
+
+A code always keeps its meaning, even if the words change. RA-61 to RA-65 are not faults of readalong:
+it says them aloud, and Claude Code shows the details.
+
+| Code | What happened | What to do |
+|---|---|---|
+| RA-11 | The voice could not be downloaded. | Check the connection, then press **Try again**. It goes on from where it stopped. |
+| RA-12 | The install stopped before the end. | Press **Try again**. If it stops again, report it. |
+| RA-14 | The voice is too old for this version of readalong. | Press **Update the voice**. |
+| RA-21 | Another program uses the voice's port. | Set `READALONG_PORT` to another number, then start a new session. |
+| RA-22 | The voice does not answer. | Press **Try again**. If it fails again, report it. |
+| RA-23 | The voice of another user of this computer answered. | Set `READALONG_PORT` to another number, then start a new session. |
+| RA-24 | readalong was updated after this session began. | Start a new session. |
+| RA-25 | The voice is not running, and the settings say not to start it. | Start it yourself, or set `startCommand` to `auto`. |
+| RA-31 | The voice could not say this sentence. | Press **Try again**. If it fails again, report it. |
+| RA-32 | Your speech server does not answer. | Start it, then press **Try again**. |
+| RA-33 | The speech server refused the text. | Check that it has the voice you named. |
+| RA-41 | No program to play sound was found. | Install PipeWire or FFmpeg, then press **Try again**. If you chose a `player`, check that it is installed. |
+| RA-42 | This computer has no sound output. | If you work over SSH or in a container, see [Systems](#systems). |
+| RA-43 | The sound could not be played. | Check your sound output, then press **Try again**. |
+| RA-61 | Claude's answer was cut off. | Write "continue" to get the rest. |
+| RA-62 | Claude has reached a limit. | If Claude Code waits for the limit to end, it goes on by itself. |
+| RA-63 | Claude stopped: your account needs attention. | See the message in Claude Code. |
+| RA-64 | Claude stopped: a safety check blocked this message. | See the message in Claude Code. |
+| RA-65 | Claude stopped on an error. | See the message in Claude Code. |
+| RA-91 | readalong met a problem it does not know. | Press **Try again**. If it comes back, report it. |
+
+</details>
 
 ## Coming next
 

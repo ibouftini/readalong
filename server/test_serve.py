@@ -140,6 +140,11 @@ class ServiceTest(unittest.TestCase):
     def test_a_second_start_finds_it_running(self) -> None:
         self.assertEqual(self.serve('start', '--data', str(self.data), '--port', str(self.port)).returncode, 0)
 
+    def test_a_start_where_another_program_has_the_port_says_so(self) -> None:
+        port = urllib.parse.urlsplit(self.upstream_url).port
+        started = self.serve('start', '--data', str(self.data), '--port', str(port), '--seconds', '1')
+        self.assertEqual((started.returncode, 'used by another program' in started.stderr), (3, True))
+
     def test_the_token_is_the_users_alone(self) -> None:
         if os.name != 'nt':
             self.assertEqual((self.data / 'token').stat().st_mode & 0o777, 0o600)
@@ -164,9 +169,9 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_server_that_refuses_says_so(self) -> None:
         status, said = self.ask('/v1/clips', {'input': 'Hi.', 'voice': 'missing', 'upstream': self.upstream_url})
-        self.assertEqual((status, said['code']), (502, 'upstream-refused'))
+        self.assertEqual((status, said['code']), (502, 'server-refused'))
         status, said = self.ask('/v1/clips', {'input': 'Hi.', 'upstream': f'http://127.0.0.1:{free_port()}'})
-        self.assertEqual((status, said['code']), (502, 'upstream-down'))
+        self.assertEqual((status, said['code']), (502, 'server-down'))
 
     def test_a_request_too_large_is_refused_before_it_is_read(self) -> None:
         with socket.create_connection(('127.0.0.1', self.port), timeout=10) as client:
@@ -778,6 +783,17 @@ class KeptTest(unittest.TestCase):
         with unittest.mock.patch.object(self.serve, 'speak', speak), unittest.mock.patch.object(self.serve, 'to_wav', lambda *_: b''):
             self.assertEqual(self.service.synthesize('Hi.', 'v', 1.0), (b'', []))
 
+    def test_a_sentence_that_cannot_be_made_is_told_and_logged_by_the_kind_of_error_alone(self) -> None:
+        self.service.kokoro, self.service.voices = unittest.mock.Mock(), {'v'}
+        with (
+            unittest.mock.patch.object(self.serve, 'speak', side_effect=ValueError('no phonemes for "Hi."')),
+            unittest.mock.patch.object(self.serve, 'log') as log,
+            self.assertRaises(self.serve.Refused) as refused,
+        ):
+            self.service.synthesize('Hi.', 'v', 1.0)
+        self.assertEqual((refused.exception.code, str(refused.exception)), ('sentence-failed', 'synthesis failed (ValueError)'))
+        log.assert_called_once_with('a sentence could not be made (ValueError)')
+
 
 class DictationTest(unittest.TestCase):
     """What macOS's dictation announces, and what the voice does about it, on any system."""
@@ -1001,6 +1017,30 @@ class PlayerTest(unittest.TestCase):
             voice.broken['aplay'] = time.monotonic()
             self.assertEqual(voice._candidates('auto'), ['pw-play', 'aplay'])
 
+    @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', "this system's own player is always there")
+    def test_a_sound_that_is_not_heard_says_which_problem_it_is(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import serve
+        finally:
+            sys.path.pop(0)
+
+        def problem(players: list[str], has_output: bool = True, player: str = 'false') -> tuple[str, str]:
+            with (
+                unittest.mock.patch.dict(os.environ, {'READALONG_PLAYER': ''}),
+                unittest.mock.patch.object(serve, 'is_wsl', return_value=False),
+                unittest.mock.patch.object(serve, 'has_sound_output', return_value=has_output),
+                unittest.mock.patch.object(serve.shutil, 'which', side_effect=lambda name: f'/bin/{player}' if name in players else None),
+            ):
+                play = serve.Voice().play(Path('x.wav'), 1, 'someone', 'auto', True)
+                play.done.wait(5)
+            return play.state, play.code
+
+        self.assertEqual(problem([]), ('failed', 'no-player'))
+        self.assertEqual(problem(['aplay']), ('failed', 'sound-failed'))
+        self.assertEqual(problem(['aplay'], has_output=False), ('failed', 'no-output'))
+        self.assertEqual(problem(['aplay'], player='true'), ('done', ''))
+
 
 @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'these systems always have a player and a sound output')
 class SoundTest(unittest.TestCase):
@@ -1168,7 +1208,7 @@ class InstallerTest(unittest.TestCase):
         (home / 'chime.wav').write_bytes(b'the former chime')
         self.install.copy_files(home, self.install.CODE)
         self.assertFalse((home / 'chime.wav').exists())
-        self.assertEqual(sorted(path.name for path in (home / 'chimes').iterdir()), ['chord.wav', 'ripple.wav', 'rise.wav'])
+        self.assertEqual(sorted(path.name for path in (home / 'chimes').iterdir()), ['chord.wav', 'down.wav', 'ripple.wav', 'rise.wav'])
 
     def test_a_download_whose_connection_closes_early_goes_on_from_there(self) -> None:
         model = os.urandom(5 << 18)
@@ -1271,7 +1311,7 @@ class InstallerTest(unittest.TestCase):
             site.server_close()
 
     def test_a_computer_that_cannot_be_heard_stops_the_install_before_it_downloads(self) -> None:
-        silent = unittest.mock.Mock(returncode=1, stderr='this computer has no sound output')
+        silent = unittest.mock.Mock(returncode=1, stderr='this computer has no sound output', stdout='no-output\n')
         with unittest.mock.patch.object(self.install, 'run_quiet', return_value=silent):
             with self.assertRaisesRegex(self.install.Stop, 'no sound output.*--no-sound'):
                 self.install.check_sound(False, self.install.Out(is_json=False))
@@ -1279,7 +1319,7 @@ class InstallerTest(unittest.TestCase):
             out = self.install.Out(is_json=True)
             with self.assertRaises(self.install.Stop) as stopped:
                 self.install.check_sound(False, out)
-            self.assertEqual((str(stopped.exception), stopped.exception.code), ('this computer has no sound output', 'silent'))
+            self.assertEqual((str(stopped.exception), stopped.exception.code), ('this computer has no sound output', 'no-output'))
             # Asked for all the same, it goes on, and says so.
             self.install.check_sound(True, out)
             self.assertEqual(out.warnings, 1)

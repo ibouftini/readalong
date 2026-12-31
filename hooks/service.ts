@@ -7,6 +7,8 @@
 
 import type { EngineInterface } from 'claude-code'
 
+import { isProblem } from './problems'
+import type { ProblemName } from './problems'
 import type { Settings } from './state'
 
 type $ = EngineInterface
@@ -15,8 +17,8 @@ export const DEFAULT_PORT = 8881
 /** What the plugin and the service agree on: the service's `protocol`, from its /health. */
 export const PROTOCOL = 6
 
-/** Something that keeps the service from answering, and what to do about it. */
-export type Problem = { code: 'not-installed' | 'no-model' | 'down' | 'failed'; error: string }
+/** What keeps a reading or a call from being heard: by its name in problems.ts, or a voice to install; and why, for the log alone. */
+export type Problem = { code: 'not-installed' | 'no-model' | ProblemName; error: string }
 
 export type Place = {
   isWindows: boolean
@@ -99,7 +101,7 @@ export async function call($: $, route: string, body: Record<string, unknown>): 
         body: JSON.stringify({ session: SESSION, ...body }),
       })
     } catch {
-      return { ok: false, status: 0, code: 'down', error: `the readalong voice does not answer at ${p.url}` }
+      return { ok: false, status: 0, code: 'voice-down', error: `nothing answers at ${p.url}` }
     }
     let data: Record<string, unknown> = {}
     try {
@@ -112,21 +114,28 @@ export async function call($: $, route: string, body: Record<string, unknown>): 
     const code = typeof data.code === 'string' ? data.code : ''
     // A service started again since the token was read made a new one only if the file was gone.
     if (code === 'token' && attempt === 0) continue
-    if (code === 'token') {
-      const error = `the readalong voice at ${p.url} is another user's; set READALONG_PORT to give yours a port of its own`
-      return { ok: false, status: response.status, code, error }
-    }
+    if (code === 'token') return { ok: false, status: response.status, code: 'other-user', error: `the token was refused at ${p.url}` }
     const error = typeof data.error === 'string' && data.error !== '' ? data.error : `the readalong voice answered ${response.status}`
     return { ok: false, status: response.status, code, error }
   }
 }
 
-/** Plays a clip for `owner`, the reading heard, to its end. Gives how it ended, as /v1/wait says it, or the code it was refused with. */
-export async function playOut($: $, clip: string, owner: string, player: string): Promise<string> {
-  let now = await call($, '/v1/play', { clip, owner, player })
+/** The problem a refusal or a failed sound of the service's comes to: the one it names, else `otherwise`. */
+export function problemOf(answer: Answer, otherwise: ProblemName): Problem {
+  const { code, error } = answer.ok ? answer.data : answer
+  // A chime this plugin has and the voice does not: its files are of an earlier version.
+  const named = code === 'unknown-sound' ? 'voice-outdated' : code
+  return { code: named === 'no-model' || isProblem(named) ? named : otherwise, error: `${String(error ?? '')} [${String(code ?? '')}]` }
+}
+
+/** Plays a clip or a chime for `owner` to its end. Gives how it ended, as /v1/wait says it, or the code it was refused with; and the problem, where it was one. */
+export async function playOut($: $, what: { clip: string } | { sound: string; overlay: true }, owner: string, player: string): Promise<{ ended: string; problem?: Problem }> {
+  let now = await call($, '/v1/play', { ...what, owner, player })
   const play = now.ok ? now.data.play : undefined
   while (now.ok && now.data.state === 'playing') now = await call($, '/v1/wait', { play, owner, seconds: 15 })
-  return now.ok ? String(now.data.state) : now.code
+  const ended = now.ok ? String(now.data.state) : now.code
+  const isFailed = now.ok ? ended === 'failed' : ended !== 'mic' && ended !== 'not-heard'
+  return isFailed ? { ended, problem: problemOf(now, 'sound-failed') } : { ended }
 }
 
 type Health = { status: number; isOurs: boolean; isReady: boolean; protocol: number; hasModel: boolean }
@@ -165,10 +174,6 @@ async function isInstalled($: $, p: Place): Promise<boolean> {
   return (await $.fs.exists(p.python)) && (await $.fs.exists(join(p.sep, p.home, 'ready.json')))
 }
 
-function lastLine(text: string): string {
-  return text.trim().split(/\r?\n/).filter(line => line.trim() !== '').slice(-1)[0]?.trim() ?? ''
-}
-
 /**
  * The start under way in this session, if any: every reading, warm-up and look-ahead that asks
  * meanwhile waits for this one rather than starting its own. `isStarting` is set once the start
@@ -195,7 +200,7 @@ export async function ensureUp($: $, s: Settings, onStarting?: () => Promise<voi
         await Promise.all(b.onStarting.map(told => told().catch(() => undefined)))
       }
       b.done = bringUp($, s, p, now, starting)
-        .catch((err: unknown): Problem => ({ code: 'failed', error: String(err) }))
+        .catch((err: unknown): Problem => ({ code: 'unexpected', error: String(err) }))
         .finally(() => {
           if (bringing === b) bringing = null
         })
@@ -208,23 +213,19 @@ export async function ensureUp($: $, s: Settings, onStarting?: () => Promise<voi
     }
     return await b.done
   } catch (err) {
-    return { code: 'failed', error: String(err) }
+    return { code: 'unexpected', error: String(err) }
   }
 }
 
 /** Starts what does not answer: the service, then a speech server of the user's own. */
 async function bringUp($: $, s: Settings, p: Place, now: Health | null, onStarting: () => Promise<void>): Promise<Problem | null> {
   const own = isOwnServer(s, p)
-  if (now !== null && !now.isOurs) {
-    return { code: 'down', error: `another program answers at ${p.url}; set READALONG_PORT to move the readalong voice to another port` }
-  }
-  if (!own && s.startCommand === 'none') {
-    return { code: 'down', error: `nothing answers at ${p.url}; start the readalong voice, or set the start command to auto in readalong's settings` }
-  }
+  if (now !== null && !now.isOurs) return { code: 'port-taken', error: `another program answers at ${p.url}` }
+  if (!own && s.startCommand === 'none') return { code: 'start-off', error: `nothing answers at ${p.url}` }
   if (!(await isInstalled($, p))) return { code: 'not-installed', error: 'the readalong voice is not installed' }
   // A newer service than this session's plugin: a session started after an update runs it, and
   // stopping it would cut off that session's reading, so this older session asks for a new one.
-  if (now !== null && now.isReady && now.protocol > PROTOCOL) return { code: 'failed', error: NEWER }
+  if (now !== null && now.isReady && now.protocol > PROTOCOL) return mismatch(now)
   if (now?.isReady !== true) await onStarting()
   // An older service (the plugin was updated) is stopped and started again from the installed
   // files; the update at session start does this too, so it happens here only mid-session.
@@ -235,13 +236,19 @@ async function bringUp($: $, s: Settings, p: Place, now: Health | null, onStarti
   const started = await $.process
     .run([p.python, '-I', serveOf(p), 'start', '--data', p.home, '--port', String(p.port)], { timeoutMs: 90_000 })
     .catch((err: unknown) => ({ exitCode: 1, stderr: String(err) }))
-  if (started.exitCode !== 0) return { code: 'failed', error: lastLine(started.stderr) || 'the readalong voice did not start' }
+  if (started.exitCode !== 0) return { code: started.exitCode === PORT_TAKEN ? 'port-taken' : 'voice-down', error: started.stderr }
   const after = await health($, p.url)
-  if (after !== null && after.isReady && after.protocol !== PROTOCOL) return { code: 'failed', error: NEWER }
+  if (after !== null && after.isReady && after.protocol !== PROTOCOL) return mismatch(after)
   return own ? ensureOwn($, s, p) : null
 }
 
-const NEWER = 'the installed voice and this session are of different readalong versions; start a new Claude Code session'
+/** How `serve.py start` ends where another program has the voice's port. */
+const PORT_TAKEN = 3
+
+/** The voice and this session are of different versions: a new session helps where the voice is the newer, and only an install where it is the older. */
+function mismatch({ protocol }: Health): Problem {
+  return { code: protocol > PROTOCOL ? 'session-outdated' : 'voice-outdated', error: `the voice speaks protocol ${protocol}, this session ${PROTOCOL}` }
+}
 
 /** Starts the user's own speech server by its start command, when it has one and does not answer. */
 async function ensureOwn($: $, s: Settings, p: Place): Promise<Problem | null> {
@@ -264,7 +271,11 @@ export async function warmUp($: $, s: Settings) {
   const installer = join(p.sep, $.plugin.root, 'server', 'install.py')
   // Quick when nothing changed; when the packages did, uv installs them (up to a few minutes).
   // An install from before the first release, which wrote no ready.json, is brought up to date here and writes it.
-  await $.process.run([p.python, '-I', installer, '--home', p.home, '--port', String(p.port), '--update'], { timeoutMs: 600_000 }).catch(() => undefined)
+  const updated = await $.process
+    .run([p.python, '-I', installer, '--home', p.home, '--port', String(p.port), '--update'], { timeoutMs: 600_000 })
+    .catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))
+  // Only noted: a voice that still works is used as it is, and one too old says so when it is next needed (`mismatch`).
+  if (updated.exitCode !== 0 || updated.stdout.includes('"stale"')) $.ui.log(`the voice was not updated: ${updated.stdout}${updated.stderr}`, { to: 'debug' })
   await ensureUp($, s)
 }
 

@@ -1,11 +1,12 @@
 The chimes
 ==========
 
-assets/chimes holds the sounds readalong plays before an answer it reads automatically. All three
-were changed: trimmed of silence, faded at the end, set to one level, and saved as 16-bit WAV.
+assets/chimes holds the sounds readalong plays before an answer it reads automatically, and down.wav,
+which says that Claude stopped on an error. All were changed: trimmed of silence, faded at the end, set
+to one level, and saved as 16-bit WAV.
 
-  rise.wav      "up" from decent_notification_sounds, by stwime
-                https://github.com/stwime/decent_notification_sounds (sounds/up.ogg)
+  rise.wav      "up" and "down" from decent_notification_sounds, by stwime
+  down.wav      https://github.com/stwime/decent_notification_sounds (sounds/up.ogg and down.ogg)
                 CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
 
   ripple.wav    "Tethys", a notification sound of Android

@@ -29,6 +29,7 @@ export type Player = {
 export type Setup = {
   id: string
   phase: 'offer' | 'installing' | 'failed'
+  /** What it is doing; or, stopped, the name of the problem in hooks/problems.ts. */
   text: string
   percent: number | null
   /** Megabytes downloaded and in all, while a download reports them. */
@@ -50,6 +51,13 @@ export type Setup = {
  * the language it looks to be in, and whether it has sentences in a language that is read.
  */
 export type Notice = { id: string; language: string; hasRest: boolean } | null
+
+/**
+ * What went wrong, shown in a box under a reply, by its block id, or in the /readalong panel, by the
+ * panel's; '' shows under the reply whose menu is open. Its name in hooks/problems.ts, null for a report asked of
+ * nothing in particular; and the report to paste, once asked for.
+ */
+export type Trouble = { id: string; name: string | null; report: string | null } | null
 
 /** The answer that finished last: its block id, as drawn, and its text. */
 export type LastReply = { id: string; text: string } | null
@@ -109,6 +117,8 @@ declare module 'claude-code' {
       setup: Setup
       /** A reply not read because readalong has no voice for its language, by its block id, and the language it looks to be in. */
       notice: Notice
+      /** What went wrong last, until it is closed or something is heard. */
+      trouble: Trouble
       /** The answer that finished last in this session, for /readalong to read: its block id and text. */
       lastReply: LastReply
       /** What the voice was doing when /readalong last looked; null before it has. */

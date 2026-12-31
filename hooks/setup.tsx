@@ -4,11 +4,12 @@
 import type { EngineInterface, RenderElement, RenderSurface } from 'claude-code'
 
 import type { Setup } from '../types'
+import { entryOf, isProblem } from './problems'
 import { framePad } from './settings'
 
 /**
  * The install of the voice under the reply that offered it: what it is and a button to start it,
- * its progress while it runs, or why it stopped and a button to try again. In a terminal it says
+ * its progress while it runs, or that it stopped, with buttons to try again and to report it. In a terminal it says
  * where the keyboard does the same, as a click does not reach a reply in the classic layout.
  */
 export function drawSetup(
@@ -16,6 +17,7 @@ export function drawSetup(
   setup: NonNullable<Setup>,
   install: () => void,
   dismiss: () => void,
+  report: () => void,
   surface: RenderSurface,
 ): RenderElement {
   const { Box, Button, Text } = ui
@@ -30,6 +32,7 @@ export function drawSetup(
       ) : (
         <Box key="buttons" flexDirection="row" flexWrap="wrap" columnGap={1}>
           <Button key="install" label={installWord(setup)} onPress={install} />
+          {setup.phase === 'failed' ? <Button key="report" label="Report" onPress={report} /> : null}
           <Button key="dismiss" label={setup.phase === 'failed' ? 'Close' : 'Not now'} dimColor onPress={dismiss} />
           {surface === 'terminal' ? <Text dimColor>or, by keyboard: /readalong, then i</Text> : null}
         </Box>
@@ -61,5 +64,6 @@ export function setupRows(ui: ReturnType<EngineInterface['ui']['resolve']>, setu
   const about = setup.withModel
     ? 'Reading aloud needs the readalong voice, which runs on this computer: nothing is sent anywhere. Installing it downloads about 400 MB, once, and takes a minute or two.'
     : 'Playing the speech of your own server needs the readalong service, which runs on this computer. Installing it downloads about 80 MB, once.'
-  return [<Text key="about">{setup.phase === 'failed' ? `The install stopped: ${setup.text}` : about}</Text>]
+  const { what, todo } = entryOf(isProblem(setup.text) ? setup.text : 'install-stopped')
+  return [<Text key="about">{setup.phase === 'failed' ? `${what} ${todo}` : about}</Text>]
 }

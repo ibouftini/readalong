@@ -17,8 +17,9 @@ case " $* " in *" --uninstall "*) uninstall=1 ;; esac
 
 # The texts below hold no quote or backslash, so they are JSON strings as they stand.
 say() { if [ -n "$json" ]; then printf '{"step":"uv","text":"%s"}\n' "$1"; else printf '\n==> %s\n' "$1"; fi; }
+# Why it stops, and the problem's name in hooks/problems.ts, if it has one.
 fail() {
-  if [ -n "$json" ]; then printf '{"step":"failed","error":"%s"}\n' "$1"; else printf '\nSetup stopped: %s\n' "$1" >&2; fi
+  if [ -n "$json" ]; then printf '{"step":"failed","error":"%s","code":"%s"}\n' "$1" "${2:-}"; else printf '\nSetup stopped: %s\n' "$1" >&2; fi
   exit 1
 }
 
@@ -63,7 +64,7 @@ if ! UV=$(find_uv); then
   why=$(printf '%s\n' "$said" | grep -iE '^(curl|wget):|error|failed' | head -n 1)
   [ -n "$why" ] || why=$(printf '%s\n' "$said" | grep -v '^[[:space:]]*$' | tail -n 1)
   why=$(printf '%s' "$why" | tr -d '\000-\037"\\' | cut -c 1-300)
-  UV=$(find_uv) || fail "uv could not be fetched from astral.sh (${why:-no reason given}); install it yourself (https://docs.astral.sh/uv/), then run this again"
+  UV=$(find_uv) || fail "uv could not be fetched from astral.sh (${why:-no reason given}); install it yourself (https://docs.astral.sh/uv/), then run this again" download-failed
 fi
 
 # Whichever uv runs, the Python it downloads and its cache go in readalong's folder, so removing

@@ -6,13 +6,16 @@ import type { EngineInterface, RenderElement, RenderSurface } from 'claude-code'
 import { lastAnswer, readLastAnswer, voiceOf, whyUnread } from './answers'
 import { offerFor, offerInstall, runInstall } from './install'
 import { settingsNow } from './picks'
+import { isProblem } from './problems'
 import { nudgeSpeed, placeOf, sentenceNow, step, stop, toggle } from './reader'
+import { clearProblem, openReport } from './report'
 import { hasOwnServer, stopVoice, voiceStatus } from './service'
 import { advancedSection, framePad, levelled, picksFor, ROW_GAP, rowName, settingsGroups, settingsRows } from './settings'
 import { installWord, setupRows } from './setup'
 import { speedLabel } from './state'
 import type { Settings } from './state'
 import { markOf, parse } from './text'
+import { drawTrouble } from './trouble'
 
 // The engine reads each file's state values off its source, so each file names its own.
 const player = atom({ plugin: 'readalong', key: 'player' } as const, null)
@@ -21,6 +24,7 @@ const codeAsked = atom({ plugin: 'readalong', key: 'codeAsked' } as const, false
 const setupState = atom({ plugin: 'readalong', key: 'setup' } as const, null)
 const noticeState = atom({ plugin: 'readalong', key: 'notice' } as const, null)
 const serviceState = atom({ plugin: 'readalong', key: 'service' } as const, null)
+const troubleState = atom({ plugin: 'readalong', key: 'trouble' } as const, null)
 
 /** The panel's id, and the command that opens it. */
 export const PANEL = 'readalong'
@@ -130,6 +134,15 @@ export async function drawPanel(
     })
   }
 
+  const trouble = await read($, troubleState)
+  const mend = async () => {
+    await clearProblem($)
+    if (trouble?.name !== 'voice-outdated') return readLast()
+    await offerInstall($, PANEL, !(await hasOwnServer($, s)))
+    await install()
+  }
+  const troubleBox = trouble === null ? null : drawTrouble($, s, ui, surface, trouble, () => void mend(), true)
+
   const clockNow = Math.floor((await $.clock.now()) / 1000)
   const minutes = service === null ? 0 : Math.max(0, Math.round((clockNow - service.since) / 60))
   const status =
@@ -148,6 +161,7 @@ export async function drawPanel(
         : service.state === 'running'
           ? level('panel:quit', <Button key="panel:quit" plain dimColor={isEditor} hotkey="x" label="Stop it" onPress={() => void stopVoice($).then(() => refreshService($))} />)
           : level('panel:look', <Button key="panel:look" dimColor label="Look again" onPress={() => void refreshService($)} />)}
+      {trouble === null ? level('panel:report', <Button key="panel:report" plain dimColor label="Report a problem" onPress={() => void openReport($, s, PANEL, null, surface)} />) : null}
     </Box>
   )
   // Not installed: what it is and the button that installs it, before all else, as nothing reads without it.
@@ -158,8 +172,9 @@ export async function drawPanel(
         {offered.phase === 'installing' ? (
           <Text dimColor>Keep working meanwhile, with this panel open or closed.</Text>
         ) : (
-          <Box flexDirection="row">
+          <Box flexDirection="row" columnGap={2}>
             <Button key="panel:install" plain hotkey="i" label={installWord(offered)} onPress={() => void install()} />
+            {offered.phase === 'failed' ? <Button key="panel:report" plain label="Report" onPress={() => void openReport($, s, PANEL, isProblem(offered.text) ? offered.text : null, surface)} /> : null}
           </Box>
         )}
       </Box>
@@ -180,6 +195,7 @@ export async function drawPanel(
     <Box flexDirection="column" rowGap={isEditor ? 0.6 : 1}>
       {isTerminal && setupBox !== null ? title : null}
       {setupBox}
+      {troubleBox}
       <Box flexDirection="column">
         {isTerminal && setupBox === null ? title : null}
         {reading}

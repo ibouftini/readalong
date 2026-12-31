@@ -58,6 +58,7 @@ CODE = [
     ('assets/chimes/rise.wav', 'chimes/rise.wav'),
     ('assets/chimes/ripple.wav', 'chimes/ripple.wav'),
     ('assets/chimes/chord.wav', 'chimes/chord.wav'),
+    ('assets/chimes/down.wav', 'chimes/down.wav'),
 ]
 # The files that decide which Python and packages are installed.
 PACKAGES = [
@@ -76,7 +77,10 @@ DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class Stop(Exception):
-    """The install cannot go on; the message says why, and what to do, and `code` which of these it is, where the plugin asks."""
+    """
+    The install cannot go on; the message says why, and what to do. `code` is the problem's name in
+    hooks/problems.ts, which the plugin tells the person in its own words; without one, that it stopped.
+    """
 
     def __init__(self, message: str, code: str = '') -> None:
         super().__init__(message)
@@ -530,7 +534,8 @@ def sync_packages(home: Path, uv: str, out: Out | None = None) -> None:
             done = run_quiet(command, cwd=str(home / 'server'), env=uv_env(home, uv))
     if done.returncode != 0:
         last = '\n'.join(done.stderr.strip().splitlines()[-8:])
-        raise Stop(f'uv could not install the Python packages:\n{last}')
+        is_line = re.search(r'fetch|download|connect|network|dns|timed out', last, re.IGNORECASE)
+        raise Stop(f'uv could not install the Python packages:\n{last}', 'download-failed' if is_line else '')
     if not venv_python(home).exists():
         raise Stop(f'uv made no Python at {venv_python(home)}')
 
@@ -612,7 +617,7 @@ def get_model(home: Path, out: Out) -> None:
         why = 'the checksum of what arrived does not match'
     host = urllib.parse.urlsplit(url).hostname
     goes_on = ', and it goes on from what has arrived' if part.exists() else ''
-    raise Stop(f'the voice model could not be downloaded from {host} ({why}); try again{goes_on}')
+    raise Stop(f'the voice model could not be downloaded from {host} ({why}); try again{goes_on}', 'download-failed')
 
 
 def call(port: int, token: str, route: str, body: dict[str, Any], timeout: float = 60) -> dict[str, Any]:
@@ -639,7 +644,7 @@ def test_voice(home: Path, port: int, with_model: bool, with_sound: bool, out: O
     with out.working('Starting the voice (it loads the model)'):
         started = run_quiet([str(python), '-I', str(home / 'server' / 'serve.py'), 'start', '--data', str(home), '--port', str(port)], timeout=120)
     if started.returncode != 0:
-        raise Stop(started.stderr.strip() or 'the voice did not start')
+        raise Stop(started.stderr.strip() or 'the voice did not start', 'port-taken' if started.returncode == 3 else 'voice-down')
     out.ok(f'the voice answers on 127.0.0.1:{port}')
     token = (home / 'token').read_text().strip()
     sound: dict[str, Any] = {'sound': 'rise'}
@@ -779,7 +784,7 @@ def check_sound(is_anyway: bool, out: Out) -> None:
     if is_anyway:
         return out.warn(why)
     if out.is_json:
-        raise Stop(why, 'silent')  # the plugin offers to go on
+        raise Stop(why, asked.stdout.strip())  # the plugin offers to go on
     raise Stop(f'{why}. To install the voice all the same, run setup.sh with --no-sound')
 
 

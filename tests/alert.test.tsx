@@ -27,6 +27,8 @@ function voice(on: On, clock: MockClock, given: { sessions?: number; isInstalled
   const v = {
     heard: null as string | null,
     isMicOn: false,
+    /** Whether no program here can play sound. */
+    isMute: false,
     toasts: [] as string[],
     ran: [] as string[],
     routes: [] as string[],
@@ -50,6 +52,12 @@ function voice(on: On, clock: MockClock, given: { sessions?: number; isInstalled
   // The engine beneath: it passes each event on, and a hook of the person's own allows `echo settled`.
   on('session.state', ($, e) => ({ status: e.status }))
   on('session.end', ($, e) => e)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('classic.StopFailure', () => ({}))
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.close', () => ({ value: undefined }))
   on('classic.PermissionRequest', ($, e) => (JSON.stringify(e.tool_input).includes('echo settled') ? { decision: { behavior: 'allow' as const } } : {}))
   on('session.surfaces', () => ({ value: ['terminal' as const] }))
   on('session.root', () => ({ value: given.root ?? '/home/u/code/Read_along' }))
@@ -88,6 +96,7 @@ function voice(on: On, clock: MockClock, given: { sessions?: number; isInstalled
     if (route === '/v1/play') {
       if (hushed.has(owner)) return answer({ code: 'mic', error: 'a microphone records' }, 409)
       if (body.overlay !== true && owner !== v.heard) return answer({ code: 'not-heard', error: 'another is heard' }, 409)
+      if (v.isMute) return answer({ play: '0', state: 'failed', error: 'no audio player was found', code: 'no-player' })
       // One that sounds over what is heard is no one's turn, and no one waits for its end.
       if (body.overlay === true) {
         sounds.push({ name: String(body.sound), owner, state: 'done', endsAt: 0, wake: () => {}, ended: Promise.resolve() })
@@ -401,16 +410,41 @@ test('turned on in the menu, it applies to the prompt already waiting', SLOW, as
   await ui.unmount()
 })
 
-test('with the voice not installed: silence, no toast, and no offer to install it', ON, async ($, on) => {
+test('with the voice not installed, a call that cannot be heard offers the install under the last reply, once in the session', ON, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock, { isInstalled: false })
   const ui = await $.ui.mount(REPLY)
   await prompt($)
   await clock.advance(2 * AGAIN)
-  expect(v.log()).toEqual([])
-  expect(v.toasts).toEqual([])
-  expect(v.ran).toEqual([])
+  expect([v.log(), v.toasts, v.ran]).toEqual([[], [], []])
+  expect((await ui.find({ key: 'install' }))?.props.label).toBe('Install the voice')
+  await ui.press({ key: 'dismiss' })
+  await $.session.state(BUSY)
+  await prompt($)
+  await clock.advance(2 * AGAIN)
   expect(await ui.find({ key: 'install' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a call or a chime that no program here can play says so in a box, once until one is heard', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  v.isMute = true
+  const ui = await $.ui.mount(REPLY)
+  const box = { type: 'Text', text: /^No program to play sound was found\./ }
+  const isShownAfterCall = async () => {
+    await $.session.state(BUSY)
+    await prompt($)
+    await clock.advance(SETTLE)
+    return (await ui.find(box)) !== undefined
+  }
+  expect(await isShownAfterCall()).toBe(true)
+  await ui.press({ key: 'trouble:close' })
+  expect(await isShownAfterCall()).toBe(false)
+  v.isMute = false
+  expect([await isShownAfterCall(), v.log()]).toEqual([false, ['ripple']])
+  v.isMute = true
+  expect([await isShownAfterCall(), v.toasts]).toEqual([true, []])
   await ui.unmount()
 })
 
@@ -525,4 +559,130 @@ test('the end of the session takes the call back', ON, async ($, on) => {
   await clock.advance(SETTLE + 500)
   await $.session.end({ reason: 'other', sessionId: 's', resume: { id: 's' } })
   expect(v.log()).toEqual(['Claude is waiting for your OK to run git. [stopped]'])
+})
+
+// Claude stops on an error -------------------------------------------------------------------
+
+/** A line Claude Code writes of an error, with an address in it. */
+const LINE = 'API Error: 500 Internal server error. Check your inference gateway (secret.example:18999).'
+type Ended = { answer?: string; reason?: 'error' | 'refusal'; ms?: number; isLate?: boolean }
+
+/** A turn ends on an error, as the engine raises it: its kind mostly comes before the turn's end, at times after. */
+async function stops($: Engine, kind: Parameters<Engine['classic']['StopFailure']>[0]['error'], { answer = '', reason = 'error', ms = 1000, isLate = false }: Ended = {}) {
+  await $.turn.start({ text: 'Go on', turnId: 't' })
+  const failure = () => $.classic.StopFailure({ error: kind, last_assistant_message: LINE })
+  if (!isLate) await failure()
+  const end = { answer, durationMs: ms, isAborted: false, turnId: 't' }
+  await $.turn.complete(reason === 'refusal' ? { ...end, reason, refusal: { category: null, explanation: null } } : { ...end, reason })
+  if (isLate) await failure()
+  await $.session.state({ status: 'idle' })
+}
+const answers = ($: Engine) => $.turn.complete({ answer: 'It is done.', reason: 'answer', durationMs: 1000, isAborted: false, turnId: 't' })
+const CUT = ["Claude's answer was cut off.", 'Write continue to get the rest.']
+
+const STOPS: ReadonlyArray<readonly [string, Parameters<typeof stops>[1], Ended, string[]]> = [
+  ['a server error', 'server_error', {}, ['Claude stopped on an error.']],
+  ['an error of a kind not known', 'unknown', { isLate: true }, ['Claude stopped on an error.']],
+  // Claude Code may wait for the limit to end and go on: it is not said to have stopped.
+  ['a limit', 'rate_limit', {}, ['Claude has reached a limit.']],
+  ['a limit met with half the answer written', 'rate_limit', { answer: 'The first half.' }, ['Claude has reached a limit.']],
+  ['a sign-in that ended', 'authentication_failed', {}, ['Claude stopped: your account needs attention.']],
+  ['no credit left', 'billing_error', { isLate: true }, ['Claude stopped: your account needs attention.']],
+  ['a refusal', 'invalid_request', { reason: 'refusal', answer: 'I was' }, ['Claude stopped: a safety check blocked this message.']],
+  ['a connection lost', 'server_error', { answer: 'The first half.' }, CUT],
+  ['an answer too long', 'max_output_tokens', { isLate: true }, CUT],
+]
+for (const [what, kind, ended, said] of STOPS) {
+  test(`${what} is said with auto-read on, with no chime, and never as an answer`, { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+    const clock = mock.clock(on)
+    const v = voice(on, clock)
+    await stops($, kind, ended)
+    await clock.advance(SETTLE + 60_000)
+    expect([v.log(), v.toasts, v.heard]).toEqual([said, [], null])
+  })
+}
+
+test('a stop with the alert alone is said, in which session where several are open; nothing is with neither', ON, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock, { sessions: 2 })
+  await stops($, 'rate_limit')
+  // Claude Code opens its own menu for a limit, and the session then waits on it.
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+  await clock.advance(SETTLE + 60_000)
+  expect(v.log()).toEqual(['In Read along, Claude has reached a limit.'])
+})
+
+for (const [chimeSound, heard] of [['ripple', ['down']], ['off', []], ['auto', []]] as const) {
+  test(`a stop with the chime on ${chimeSound} and nothing said: ${heard.length === 0 ? 'nothing' : 'the falling sound, not the chime'}`, { ...SLOW, options: { chimeSound } }, async ($, on) => {
+    const clock = mock.clock(on)
+    const v = voice(on, clock, { sessions: 2 })
+    await stops($, 'server_error', { answer: 'The first half.' })
+    await clock.advance(60_000)
+    expect([v.log(), v.toasts]).toEqual([[...heard], []])
+  })
+}
+
+test('stops that follow each other are told once, until Claude answers or a long turn of the person\'s ends so', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  const toldAfter = async (...ended: Parameters<typeof stops>[2][]) => {
+    const before = v.log().length
+    for (const end of ended) await stops($, 'rate_limit', end)
+    await clock.advance(5000)
+    return v.log().slice(before)
+  }
+  expect(await toldAfter({}, {}, { ms: 3_600_000 })).toEqual(['down'])
+  await $.prompt.submit({ text: 'Try again', origin: { kind: 'composer' }, wait: false })
+  expect(await toldAfter({})).toEqual([])
+  await $.prompt.submit({ text: 'Try again', origin: { kind: 'composer' }, wait: false })
+  expect(await toldAfter({ ms: 90_000 }, { ms: 90_000 })).toEqual(['down'])
+  await answers($)
+  expect(await toldAfter({})).toEqual(['ripple', 'down'])
+})
+
+test('a stop of the person\'s own, or of a helper agent, is not told', { ...SLOW, options: { autoRead: true, alert: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  await $.turn.complete({ answer: '', reason: 'aborted', durationMs: 90_000, isAborted: true, turnId: 't' })
+  await $.classic.StopFailure({ error: 'server_error', agent_id: 'a1', agent_type: 'general-purpose' })
+  await $.turn.complete({ answer: '', reason: 'error', durationMs: 90_000, isAborted: false, turnId: 'u', agentId: 'a1' })
+  await clock.advance(60_000)
+  expect([v.log(), v.routes]).toEqual([[], []])
+})
+
+test('while another session is read a stop is told by its sound; while a microphone records it waits, and is dropped once Claude works again', ON, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  v.heard = 'another-session'
+  await stops($, 'rate_limit')
+  await clock.advance(60_000)
+  expect([v.log(), v.heard]).toEqual([['down'], 'another-session'])
+  v.heard = null
+  await answers($)
+  v.isMicOn = true
+  await stops($, 'rate_limit')
+  await clock.advance(20_000)
+  await $.session.state(BUSY)
+  v.isMicOn = false
+  await clock.advance(60_000)
+  expect(v.log()).toEqual(['down'])
+})
+
+test('the line Claude Code writes of an error is no reply: no button, and never the last answer', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  const first = await $.ui.mount(REPLY)
+  const own = 'Please sign in again to go on.'
+  const drawn = (text: string) => ({ ...REPLY, requestId: `line-${text.length}`, props: { text, isFirstOfReply: true } })
+  const lines = [await $.ui.mount(drawn(LINE)), await $.ui.mount(drawn("You've hit your session limit · resets 3:45pm")), await $.ui.mount(drawn(own))]
+  // One that begins like any reply is known once the event gives it.
+  await $.classic.StopFailure({ error: 'authentication_failed', last_assistant_message: own })
+  await lines[2]?.unmount()
+  lines[2] = await $.ui.mount(drawn(own))
+  for (const line of lines) expect(await line.find({ key: 'read' })).toBeUndefined()
+  const panel = await $.ui.mount({ plugin: 'readalong', component: 'Pane', requestId: 'readalong', props: { title: 'readalong', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} }, surface: 'terminal' } as const)
+  await panel.press({ key: 'panel:read' })
+  await clock.advance(7000)
+  expect(v.log()).toEqual(['One is read.', 'Two is read.', 'Three is read.'])
+  for (const ui of [first, ...lines, panel]) await ui.unmount()
 })

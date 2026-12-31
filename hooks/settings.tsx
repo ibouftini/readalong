@@ -35,7 +35,7 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
     // A chime picked is heard at once, and again when pressed again, to tell them apart by ear.
     chime: async value => {
       await pick($, s, 'chime', value)
-      await hearChime($, s, value)
+      await hearChime($, s, value).catch(() => undefined)
     },
     micPause: async value => {
       await pick($, s, 'micPause', value)

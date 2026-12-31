@@ -1,7 +1,7 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { noteAsk, noteState, withdraw } from './alert'
+import { cannotCall, noteAsk, noteEnd, noteFailure, noteMessage, noteStart, noteState, withdraw } from './alert'
 import { beginAgain, isEngineLine, noteFinished, unreadLanguage, voiceOf, whyUnread } from './answers'
 import { redrawInstall } from './install'
 import { playOrPause, tellOfShortcut } from './keys'
@@ -20,6 +20,7 @@ import { afterUpdate, beginTurn, dropUpdates, followStep, hearUpdate, moveOn } f
 const menuFor = atom({ plugin: 'readalong', key: 'menu' } as const, null)
 const advancedState = atom({ plugin: 'readalong', key: 'advanced' } as const, false)
 const noticeState = atom({ plugin: 'readalong', key: 'notice' } as const, null)
+const troubleState = atom({ plugin: 'readalong', key: 'trouble' } as const, null)
 
 /**
  * What a session's state holds as it begins, or begins again: the settings as last picked, each
@@ -31,6 +32,7 @@ async function renew($: EngineInterface, s: Settings) {
   await update($, menuFor, () => null)
   await update($, advancedState, () => false)
   await update($, noticeState, () => null)
+  await update($, troubleState, () => null)
   // An install that was running ends with the module that ran it, and goes on otherwise.
   await redrawInstall($)
 }
@@ -88,7 +90,10 @@ export const register: Register = (on, options) => {
   // works, so it is heard as soon as the answer ends: a voice stopped by its idle timer takes
   // seconds to start, which a turn nearly always outlasts. Nothing when the voice is up, but a look at it.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) beginTurn(e.turnId, update => hearUpdate($, s, update))
+    if (e.agentId === undefined) {
+      noteStart()
+      beginTurn(e.turnId, update => hearUpdate($, s, update))
+    }
     const started = await next(e)
     if (e.agentId === undefined) {
       void Promise.all([settingNow($, s, 'autoRead'), settingNow($, s, 'chime')])
@@ -114,25 +119,35 @@ export const register: Register = (on, options) => {
 
   // Auto-read: when the model has answered, read the answer at once, in the block it is drawn in;
   // one not drawn yet in its final form is read all the same, and its block shows the player
-  // once drawn. With auto-read off, the chime alone says that the answer is ready.
+  // once drawn. With auto-read off, the chime alone says that the answer is ready; with it on too,
+  // of one that cannot be read: only code or tables, or in a language with no voice.
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
     if (e.agentId === undefined) dropUpdates()
-    if (e.agentId !== undefined || e.reason !== 'answer' || e.answer.trim() === '') return ended
+    if (e.agentId !== undefined || e.reason === 'aborted') return ended
+    // A turn that ended on an error is told, never taken for an answer; what was written of one is not read.
+    noteEnd($, s, e.reason === 'answer' ? undefined : { isRefused: e.reason === 'refusal', isCut: e.answer.trim() !== '', ms: e.durationMs })
+    if (e.reason !== 'answer' || e.answer.trim() === '') return ended
     const id = await noteFinished($, e.answer)
     const now = await restorePicks($, s)
+    const chime = () =>
+      void chimeReady($, s, markOf(e.answer))
+        .then(problem => cannotCall($, s, problem, id))
+        .catch(() => undefined)
     if (!now.autoRead) {
-      void chimeReady($, s, markOf(e.answer)).catch(() => undefined)
+      chime()
       return ended
     }
     // An answer in a language readalong has no voice for is not read with another's.
     const language = await unreadLanguage($, s, e.answer)
     if (language !== null) {
       $.ui.toast(`Not read aloud: this answer looks ${language.name}, and ${await whyUnread($, s)}`)
+      chime()
       return ended
     }
     const speech = parse(e.answer, await voiceOf($, s), now.cues).sentences
-    if (speech.length > 0) {
+    if (speech.length === 0) chime()
+    else {
       // The chime picked first, unless it is off (assets/chimes holds them). While another answer
       // is being read, here or in another session, this one gives way: only its chime is heard.
       // Not awaited: starting the voice can take seconds, which the turn's end should not wait for.
@@ -165,6 +180,12 @@ export const register: Register = (on, options) => {
     return answered
   })
 
+  // Why a turn ended on an error, which `turn.complete` does not say: a helper's comes too, by its agent's id.
+  on('classic.StopFailure', ($, e, next) => {
+    if (e.agent_id === undefined) noteFailure(e.error, e.last_assistant_message)
+    return next(e)
+  })
+
   // /readalong: the panel, which takes the keyboard. In a terminal it is the way to read and to
   // change the settings without a mouse: the buttons under a reply are clicked, and the terminal
   // reports clicks only in its fullscreen layout.
@@ -195,6 +216,7 @@ export const register: Register = (on, options) => {
     if (isPerson) void tellOfShortcut($, e.text.trim().toLowerCase()).catch(() => undefined)
     const isPanel = /^\/readalong\b/.test(e.text.trim())
     if (isPerson && !isPanel) {
+      noteMessage()
       void moveOn($).catch(() => undefined)
       void $.ui.close({ id: PANEL }).catch(() => undefined)
     }

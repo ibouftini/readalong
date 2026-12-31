@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thank you for telling me. Only the first three answers are needed.
+      value: Thank you for telling me. Only the first answer is needed.
   - type: textarea
     id: what
     attributes:
@@ -12,37 +12,29 @@ body:
       description: What you did, what you expected, and what you saw or heard. For a word read wrong, paste the sentence.
     validations:
       required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: readalong's report
+      description: |
+        Press **Report** in the box above the reply, or **Report a problem** in `/readalong`, then **Copy**.
+        This page is public. The report holds no message, path or name of yours, and you can remove any line.
+      render: text
   - type: dropdown
     id: where
     attributes:
-      label: Where do you use Claude Code?
+      label: Where do you use Claude Code? (if there is no report)
       options:
         - VS Code
         - Terminal
         - Desktop app
         - Somewhere else (say where above)
-    validations:
-      required: true
   - type: dropdown
     id: system
     attributes:
-      label: Your system
+      label: Your system (if there is no report)
       options:
         - Windows
         - macOS
         - Linux
         - WSL, a container or SSH (say which above)
-    validations:
-      required: true
-  - type: input
-    id: message
-    attributes:
-      label: Message shown above the reply, if there was one
-  - type: textarea
-    id: log
-    attributes:
-      label: Last lines of the voice's log, if you can find it
-      description: |
-        The file is `~/.claude/plugins/data/readalong-readalong/server.log`.
-        This page is public, and file paths in the log can show your account name: remove what you don't want to share.
-      render: text

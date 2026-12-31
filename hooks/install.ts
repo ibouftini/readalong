@@ -5,6 +5,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Setup } from '../types'
+import { entryOf, isProblem, noteProblem } from './problems'
+import type { ProblemName } from './problems'
 import { installCommand, place } from './service'
 
 type $ = EngineInterface
@@ -49,8 +51,9 @@ export async function runInstall($: $, isReadAfter: boolean, onDone: () => Promi
   await show({ phase: 'installing', text: 'Starting', percent: null, mb: null, step: 1, seconds: 0, isReadAfter })
   // A clock in the panel, so a step that reports no progress of its own is seen to go on.
   const ticking = $.clock.every(1000, () => void show({ seconds: (drawn?.seconds ?? 0) + 1 }))
+  // Why it stopped, for the log; and which problem that is.
   let failed: string | null = null
-  let isSilent = false
+  let problem = 'install-stopped' as ProblemName
   let isDone = false
   let errors = ''
   let pending = ''
@@ -63,7 +66,7 @@ export async function runInstall($: $, isReadAfter: boolean, onDone: () => Promi
     }
     if (step.step === 'failed') {
       failed = typeof step.error === 'string' && step.error !== '' ? step.error : 'the install stopped'
-      isSilent = step.code === 'silent'
+      if (isProblem(step.code)) problem = step.code
     } else if (step.step === 'done') isDone = true
     else if (step.step !== 'warning' && typeof step.text === 'string' && step.text !== '') {
       const isCounted = typeof step.done_mb === 'number' && typeof step.total_mb === 'number' && step.total_mb > 0
@@ -96,7 +99,9 @@ export async function runInstall($: $, isReadAfter: boolean, onDone: () => Promi
     if (pending.trim() !== '') await said(pending.trim())
     const ended = await child.result
     if (!isDone && failed === null) {
-      failed = reasonIn(errors) ?? `the installer ended with ${ended.code ?? ended.signal}`
+      failed = `the installer ended with ${ended.code ?? ended.signal}: ${errors}`
+      // uv, which fetches Python before the installer runs, says so in its own words.
+      if (/fetch|download|connect|network|dns|timed out/i.test(errors)) problem = 'download-failed'
     }
   } catch (err) {
     failed = `the installer could not run (${String(err)})`
@@ -105,22 +110,15 @@ export async function runInstall($: $, isReadAfter: boolean, onDone: () => Promi
     isInstalling = false
   }
   if (failed !== null) {
-    await show({ phase: 'failed', text: failed, percent: null, isSilent })
+    noteProblem($, problem, failed)
+    await show({ phase: 'failed', text: problem, percent: null, isSilent: problem === 'no-player' || problem === 'no-output' })
     // Said wherever they are by now: a long install fails long after the press that began it.
-    $.ui.toast(`The readalong voice was not installed: ${failed}`)
+    $.ui.toast(`The readalong voice was not installed. ${entryOf(problem).what}`)
     return
   }
   await update($, setupState, () => null)
   $.ui.toast('The readalong voice is installed')
   await onDone()
-}
-
-/** Why the installer stopped, from what it wrote as errors: uv's last error with its causes, which are on the lines after it; else the last line. */
-function reasonIn(errors: string): string | undefined {
-  const lines = errors.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
-  const at = lines.findLastIndex(line => /^error:/i.test(line))
-  const said = at < 0 ? lines.slice(-1) : lines.slice(at)
-  return said.length === 0 ? undefined : said.join(' ').slice(0, 400)
 }
 
 /** Where a step the installer names comes in the install: getting ready, packages, model, test. */

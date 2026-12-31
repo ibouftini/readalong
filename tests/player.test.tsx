@@ -230,7 +230,7 @@ function fakeMachine(
       host.english.push(body.english ?? [])
       if (typeof body.upstream === 'string') host.upstreams.push(body.upstream)
       if (options.synthMs !== undefined) await clock.sleep(options.synthMs)
-      if (options.upstreamDown === true) return json({ error: `nothing answers at ${String(body.upstream)}`, code: 'upstream-down' }, 502)
+      if (options.upstreamDown === true) return json({ error: `nothing answers at ${String(body.upstream)}`, code: 'server-down' }, 502)
       // With `wordMs`, each word starts that long after the one before.
       const words = options.wordMs === undefined ? [] : input.split(' ').map((_, i) => i * (options.wordMs ?? 0))
       const clip = heard(input, Number(body.speed), String(body.voice))
@@ -912,15 +912,15 @@ test('an install that stops says why, and can be tried again or put away', SLOW,
   mock.store(on)
   const host = fakeMachine(on, clock, {
     isInstalled: false,
-    install: [{ line: '{"step":"failed","error":"uv could not be fetched; install it yourself (https://docs.astral.sh/uv/), then run this again"}' }],
+    install: [{ line: '{"step":"failed","error":"uv could not be fetched; install it yourself (https://docs.astral.sh/uv/), then run this again","code":"download-failed"}' }],
   })
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
   await press(ui, 'install')
-  expect(await ui.find({ type: 'Text', text: /^The install stopped: uv could not be fetched/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^The voice could not be downloaded\. Check the connection/ })).toBeDefined()
   expect((await ui.find({ key: 'install' }))?.props.label).toBe('Try again')
   // Said in a toast too: a long install fails long after the press that began it.
-  expect(host.toasts).toEqual([expect.stringMatching(/^The readalong voice was not installed: uv could not be fetched/)])
+  expect(host.toasts).toEqual(['The readalong voice was not installed. The voice could not be downloaded.'])
   await press(ui, 'dismiss')
   expect(await ui.find({ key: 'install' })).toBeUndefined()
   await ui.unmount()
@@ -960,16 +960,14 @@ test('with a speech server of your own, the service plays what it makes', { ...S
   await ui.unmount()
 })
 
-test('with a server of your own that is down, a toast says so', { ...SLOW, options: { startCommand: 'none', server: 'http://127.0.0.1:8880' } }, async ($, on) => {
+test('with a server of your own that is down, a box says so, and never its address', { ...SLOW, options: { startCommand: 'none', server: 'http://127.0.0.1:8880' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { upstreamDown: true })
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
-  expect(host.toasts).toEqual([
-    'Could not read this aloud: nothing answers at http://127.0.0.1:8880; start it, or set a start command in readalong\'s settings',
-  ])
-  expect(await isIdle(ui)).toBe(true)
+  expect(await ui.find({ type: 'Text', text: 'Your speech server does not answer. Start it, then press Try again.' })).toBeDefined()
+  expect([host.toasts, await isIdle(ui)]).toEqual([[], true])
   await ui.unmount()
 })
 
@@ -1003,14 +1001,29 @@ test('the player picked in /config is the one asked to play', { ...SLOW, options
   await ui.unmount()
 })
 
-test('a player that fails stops the reading and says why', { ...SLOW, options: { player: 'paplay' } }, async ($, on) => {
+test('a player that fails stops the reading, and a box says so until one is heard', { ...SLOW, options: { player: 'paplay' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
-  const host = fakeMachine(on, clock, { failPlayer: 'paplay' })
+  const broken: { failPlayer?: string } = { failPlayer: 'paplay' }
+  const host = fakeMachine(on, clock, broken)
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
-  expect(host.toasts).toEqual(['Could not read this aloud: Connection refused'])
-  expect(await isIdle(ui)).toBe(true)
+  const box = { type: 'Text', text: /^The sound could not be played\./ }
+  expect(await ui.find(box)).toBeDefined()
+  expect([host.toasts, await isIdle(ui)]).toEqual([[], true])
+  // Tried again and failing again, it is there again; closed, it goes.
+  await press(ui, 'trouble:mend')
+  expect(await ui.find(box)).toBeDefined()
+  await press(ui, 'trouble:close')
+  expect(await ui.find(box)).toBeUndefined()
+  // It also goes once a sentence is heard, however the reading was asked for.
+  await press(ui, 'read')
+  expect(await ui.find(box)).toBeDefined()
+  delete broken.failPlayer
+  await press(ui, 'read')
+  await clock.advance(1500)
+  await press(ui, 'stop')
+  expect(await ui.find(box)).toBeUndefined()
   await ui.unmount()
 })
 
@@ -1737,6 +1750,8 @@ test('of chimes picked while the voice starts, the last alone is heard; none whe
   expect(host.played).toEqual(['ripple (over)'])
   expect(host.toasts).toEqual([])
   expect(await chosen(ui, 'chime', CHIMES)).toBe('Chord')
+  // Why nothing was heard shows under the menu it was picked in.
+  expect(await ui.find({ key: 'install' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1913,7 +1928,7 @@ for (const [micPause, sounds] of [[true, []], [false, ['ripple (over)']]] as con
   })
 }
 
-test('with the voice not installed and auto-read off, the chime is silent and offers nothing', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
+test('with the voice not installed and auto-read off, a chime that cannot ring offers the install, once in the session', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { isInstalled: false })
@@ -1921,7 +1936,12 @@ test('with the voice not installed and auto-read off, the chime is silent and of
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
   await clock.advance(5000)
-  expect([host.played, host.toasts, await isIdle(ui)]).toEqual([[], [], true])
+  expect([host.played, host.toasts]).toEqual([[], []])
+  expect((await ui.find({ key: 'install' }))?.props.label).toBe('Install the voice')
+  await press(ui, 'dismiss')
+  await $.turn.complete(answered(ANSWER))
+  await clock.advance(5000)
+  expect(await isIdle(ui)).toBe(true)
   await ui.unmount()
 })
 
@@ -2038,7 +2058,7 @@ test('a reply mostly in a language with no voice offers to read the rest, and le
   await ui.unmount()
 })
 
-test('with auto-read on, an answer in a language with no voice is not read, and a toast says why', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+test('with auto-read on, an answer in a language with no voice is not read: its chime is heard, and a toast says why', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -2047,9 +2067,13 @@ test('with auto-read on, an answer in a language with no voice is not read, and 
   await $.turn.complete(answered(JAPANESE))
   await clock.settle()
   expect(host.said).toEqual([])
-  expect(host.played).toEqual([])
+  expect(host.played).toEqual(['rise (over)'])
   expect(host.toasts.some(text => /looks Japanese/.test(text))).toBe(true)
   await ui.unmount()
+  // So is that of one that is only code: it is ready all the same.
+  await $.turn.complete(answered('```\nls -la\n```'))
+  await clock.settle()
+  expect([host.said, host.played]).toEqual([[], ['rise (over)', 'rise (over)']])
 })
 
 test('a speech server of your own reads in the voice named: a French reply asks first', { ...SLOW, options: { server: 'http://127.0.0.1:8880' } }, async ($, on) => {
@@ -3097,14 +3121,14 @@ test('an answer played once it was all drawn goes on when its turn ends', { ...S
 test('where nothing can be heard the install stops, says why, and goes on when asked to', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
-  const install = [{ line: '{"step":"failed","error":"this computer has no sound output","code":"silent"}' }]
+  const install = [{ line: '{"step":"failed","error":"this computer has no sound output","code":"no-output"}' }]
   const host = fakeMachine(on, clock, { isInstalled: false, install })
   const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
   await press(ui, 'read')
   await clock.settle()
   await press(ui, 'install')
   await clock.settle()
-  expect(await ui.find({ type: 'Text', text: 'The install stopped: this computer has no sound output' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^This computer has no sound output\./ })).toBeDefined()
   expect((await ui.find({ key: 'install' }))?.props.label).toBe('Install anyway')
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
   expect((await panel.find({ key: 'panel:install' }))?.props.label).toBe('Install anyway')

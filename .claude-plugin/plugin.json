@@ -144,7 +144,7 @@
     "chimeSound": {
       "type": "string",
       "title": "Chime",
-      "description": "The sound that says a session needs you: rise, two quick notes going up; ripple, a short run of notes; chord, one low chord; or off. auto, the default, is rise with auto-read on, and silent with it off. With auto-read on, it plays before each answer is read; an answer that finishes while another one is being read is not read, and you hear only its chime. With auto-read off, a chime you chose plays alone when an answer is ready, and when Claude is waiting for you, unless Alert when Claude waits is on, which says so. To choose rise for that, pick it in the gear menu or /readalong: here, rise counts as auto, because it was the default up to 0.3.1. A reading you start yourself never chimes. In the gear menu and /readalong, each chime is heard as you pick it.",
+      "description": "The sound that says a session needs you: rise, two quick notes going up; ripple, a short run of notes; chord, one low chord; or off. auto, the default, is rise with auto-read on, and silent with it off. With auto-read on, it plays before each answer is read; an answer that finishes while another one is being read is not read, and you hear only its chime. With auto-read off, a chime you chose plays alone when an answer is ready, and when Claude is waiting for you, unless Alert when Claude waits is on, which says so; if Claude stops on an error, a falling sound plays in its place. To choose rise for that, pick it in the gear menu or /readalong: here, rise counts as auto, because it was the default up to 0.3.1. A reading you start yourself never chimes. In the gear menu and /readalong, each chime is heard as you pick it.",
       "options": [
         "auto",
         "rise",

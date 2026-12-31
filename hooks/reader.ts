@@ -27,11 +27,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Timer } from 'claude-code'
 
 import type { Phase } from '../types'
-import { offerInstall } from './install'
 import { nameToSay } from './naming'
 import type { Spoken } from './language'
 import { pick, settingNow, settingsNow } from './picks'
-import { call, ensureUp, isOwnServer, place, playOut } from './service'
+import { clearProblem, showProblem } from './report'
+import { call, ensureUp, isOwnServer, place, playOut, problemOf } from './service'
 import type { Answer, Problem } from './service'
 import { speedsWith, voiceFor } from './state'
 import type { Chime, Settings } from './state'
@@ -49,7 +49,7 @@ const SPIN_MS = 120
 const WAIT_S = 15
 
 /** A sentence's audio, kept by the service, with when each of its spoken words starts, in ms: as the server times them, or, from one that does not, `guessed`. */
-type Clip = { clip: string; words: number[]; isTimed: boolean } | { error: string; problem?: Problem } | { isCancelled: true }
+type Clip = { clip: string; words: number[]; isTimed: boolean } | { problem: Problem } | { isCancelled: true }
 
 /** A sentence to read: what is said, the language it is said in, and which of its words are English all the same. */
 export type Line = { speech: string; language: Spoken; english: ReadonlyArray<readonly [number, number]> }
@@ -60,7 +60,7 @@ type Job = { key: string; index: number; speed: number; voice: string; resolve: 
  * How a sound ended: played to its end, cut short by this reading, taken by another session's,
  * stopped as a microphone started recording, or why it failed.
  */
-type Played = 'done' | 'cancelled' | 'taken' | 'mic' | { error: string }
+type Played = 'done' | 'cancelled' | 'taken' | 'mic' | Problem
 
 type Run = {
   s: Settings
@@ -111,6 +111,8 @@ type Run = {
   name?: Promise<string | undefined>
   /** What is to be said before its next sentence, if anything. */
   aside?: Aside
+  /** Whether a sentence of it has been heard: what kept the last one silent is over. */
+  isHeard: boolean
 }
 
 /** Something said between two sentences of a reading, by its clips; settled once it is said, or cannot be. */
@@ -208,6 +210,7 @@ export async function start(
     isWorking: false,
     isLooping: false,
     isClosed: false,
+    isHeard: false,
   }
   // Taken over at once, before any wait, so two readings asked for together never both go on.
   const previous = run
@@ -256,7 +259,7 @@ async function sayAside($: $, r: Run, aside: Aside): Promise<string> {
   aside.isSounding = true
   for (const clip of aside.clips) {
     if (ended !== 'done' || r.aside !== aside || token !== r.token) break
-    ended = await playOut($, clip, r.owner, r.s.player)
+    ended = (await playOut($, { clip }, r.owner, r.s.player)).ended
   }
   if (r.aside === aside) dropAside(r, !isUnheard(ended))
   return ended
@@ -290,7 +293,7 @@ async function decide($: $, r: Run): Promise<boolean> {
     r.server = Promise.resolve(problem)
     if (r.isClosed) return false
     if (problem !== null) {
-      await fail($, r, problem.error, problem)
+      await fail($, r, problem)
       return false
     }
     if (isPaused(r)) return false
@@ -304,10 +307,15 @@ async function decide($: $, r: Run): Promise<boolean> {
       return false
     }
     if (!isGranted) {
+      // A claim that could not be asked reads nothing: read anyway, it would take the voice from
+      // a reading being heard.
+      if (!claimed.ok) {
+        await fail($, r, problemOf(claimed, 'voice-down'))
+        return false
+      }
       // Another session's reading is heard: only the chime says this answer is ready. A
-      // microphone recording hears no chime either. A claim that could not be asked reads
-      // nothing: read anyway, it would take the voice from a reading being heard.
-      if (claimed.ok && claimed.data.reason !== 'mic' && !r.isUpdate) {
+      // microphone recording hears no chime either.
+      if (claimed.data.reason !== 'mic' && !r.isUpdate) {
         if (r.chime !== 'off') void chimeOver($, r.s, r.chime, r.owner).catch(() => undefined)
         $.ui.toast('This answer is ready, and not read: another session is being read aloud')
       }
@@ -416,7 +424,7 @@ async function restartSentence($: $, r: Run) {
   void work($, r)
 }
 
-/** The id a voice saying hello reads under: no reply's, so no reply shows a player for it. */
+/** The id a voice saying hello reads under: no reply's, so no reply shows a player for it. What goes wrong shows under the menu open. */
 const HELLO = ''
 
 /** How many times stop was pressed, which silences the rest of a turn's updates too (updates.ts). */
@@ -515,7 +523,7 @@ async function loop($: $, r: Run) {
       }
       const got = await pending
       if (token !== r.token || r.isClosed || 'isCancelled' in got) continue
-      if ('error' in got) return void (await fail($, r, got.error, got.problem))
+      if ('problem' in got) return void (await fail($, r, got.problem))
       for (let ahead = 1; ahead <= AHEAD && index + ahead < r.speech.length; ahead += 1) void clip($, r, index + ahead, speed, voice)
       if (!r.isClaimed && !(await claim($, r))) return
       if (token !== r.token || r.isClosed) continue
@@ -538,12 +546,14 @@ async function loop($: $, r: Run) {
       if (token !== r.token || r.isClosed || played === 'cancelled') continue
       if (played === 'taken') return void (await yieldTo($, r))
       if (played === 'mic') return void (await giveWay($, r))
-      if (played !== 'done') return void (await fail($, r, played.error))
+      if (played !== 'done') return void (await fail($, r, played))
+      if (!r.isHeard) await clearProblem($)
+      r.isHeard = true
       r.index += 1
     }
   } catch (err) {
-    // Whatever went wrong, the reading stops and says why, rather than hanging on ⏸.
-    if (!r.isClosed) await fail($, r, String(err)).catch(() => undefined)
+    // Whatever went wrong, the reading stops and says so, rather than hanging on ⏸.
+    if (!r.isClosed) await fail($, r, { code: 'unexpected', error: String(err) }).catch(() => undefined)
   } finally {
     r.isLooping = false
     dropAside(r)
@@ -567,7 +577,7 @@ async function ready($: $, r: Run): Promise<boolean> {
   const problem = await r.server
   if (problem === null) return true
   // A reading stopped while the service started has nothing to say.
-  if (!r.isClosed) await fail($, r, problem.error, problem)
+  if (!r.isClosed) await fail($, r, problem)
   return false
 }
 
@@ -577,7 +587,7 @@ async function claim($: $, r: Run): Promise<boolean> {
   if (!claimed.ok) {
     if (r.isClosed) return false
     if (claimed.code === 'mic') await giveWay($, r)
-    else await fail($, r, claimed.error)
+    else await fail($, r, problemOf(claimed, 'voice-down'))
     return false
   }
   // Stopped or paused while it asked: the voice it was given goes back at once, so it holds no
@@ -597,20 +607,20 @@ async function claim($: $, r: Run): Promise<boolean> {
 async function playing($: $, r: Run, token: number, started: Answer, words: readonly number[] = []): Promise<Played> {
   if (!started.ok) {
     if (started.code === 'not-heard') return 'taken'
-    return started.code === 'mic' ? 'mic' : { error: started.error }
+    return started.code === 'mic' ? 'mic' : problemOf(started, 'sound-failed')
   }
   const id = String(started.data.play ?? '')
   let state = String(started.data.state ?? '')
-  let error = String(started.data.error ?? '')
+  let last: Answer = started
   // Timed from when the service says the sound has started; the first word is lit already.
   const timers = state === 'playing' ? words.slice(1).map((ms, i) => $.clock.after(ms, () => void reach($, r, token, i + 1))) : []
   try {
     while (state === 'playing') {
       if (token !== r.token || r.isClosed) return 'cancelled'
       const waited = await call($, '/v1/wait', { play: id, owner: r.owner, seconds: WAIT_S })
-      if (!waited.ok) return token !== r.token || r.isClosed ? 'cancelled' : { error: waited.error }
+      if (!waited.ok) return token !== r.token || r.isClosed ? 'cancelled' : problemOf(waited, 'sound-failed')
       state = String(waited.data.state ?? '')
-      error = String(waited.data.error ?? '')
+      last = waited
     }
   } finally {
     for (const timer of timers) timer.cancel()
@@ -620,7 +630,7 @@ async function playing($: $, r: Run, token: number, started: Answer, words: read
   if (state === 'mic') return 'mic'
   // Stopped from outside this reading: another session's, or the service stopping for an update.
   if (state === 'taken' || state === 'stopped') return 'taken'
-  return { error: error || `the sound ended as ${state || 'unknown'}` }
+  return problemOf(last, 'sound-failed')
 }
 
 /**
@@ -688,7 +698,7 @@ async function work($: $, r: Run) {
       })
       const job = r.jobs.sort((a, b) => a.index - b.index).shift()
       if (job === undefined) break
-      const made = await synthesize($, r, job).catch((err: unknown): Clip => ({ error: String(err) }))
+      const made = await synthesize($, r, job).catch((err: unknown): Clip => ({ problem: { code: 'unexpected', error: String(err) } }))
       if ('clip' in made) r.made.add(job.key)
       // A sentence that failed ahead of time is asked again when it is reached.
       else if (job.index !== r.index) r.clips.delete(job.key)
@@ -733,7 +743,7 @@ export async function makeName($: $, s: Settings, name: Promise<string | undefin
 
 async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
   const problem = await (r.server ?? Promise.resolve(null))
-  if (problem !== null) return { error: problem.error, problem }
+  if (problem !== null) return { problem }
   if (r.isClosed) return { isCancelled: true }
   const made = await makeClip($, r.s, r.speech[job.index], job.speed, job.voice, r.owner)
   if (made.ok) {
@@ -741,13 +751,7 @@ async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
     if (words.length > 0) return { clip: String(made.data.clip ?? ''), words, isTimed: true }
     return { clip: String(made.data.clip ?? ''), words: guessed(r.speech[job.index]?.speech ?? '', Number(made.data.ms)), isTimed: false }
   }
-  if (made.code === 'no-model') {
-    return { error: 'the voice model is not installed', problem: { code: 'no-model', error: 'the voice model is not installed' } }
-  }
-  if (made.code === 'upstream-down' && (r.s.startCommand === 'auto' || r.s.startCommand === 'none')) {
-    return { error: `${made.error}; start it, or set a start command in readalong's settings` }
-  }
-  return { error: made.error }
+  return { problem: problemOf(made, 'sentence-failed') }
 }
 
 /** When each word of `speech` starts, in ms, in a sound of `ms` that no one timed: each as far into it as into the text. */
@@ -793,35 +797,38 @@ async function reach($: $, r: Run, token: number, word: number) {
   if (isMove || (!r.isGuess && (await settingsNow($, r.s)).follow === 'word')) await publish($, r)
 }
 
-/** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
-async function chimeOver($: $, s: Settings, sound: Chime, owner: string) {
-  await call($, '/v1/play', { sound, owner, overlay: true, player: s.player })
+/** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. Gives the problem where it could not be heard. */
+export async function chimeOver($: $, s: Settings, sound: Chime | 'down', owner: string): Promise<Problem | null> {
+  return (await playOut($, { sound, overlay: true }, owner, s.player)).problem ?? null
 }
 
 /**
  * Has the chime picked, if any, say alone that this session calls, for someone at work in another:
- * over whatever is read, which goes on. `isDue` is asked last, as a voice that had stopped takes
- * seconds to start. False when a microphone records, which hears no chime.
+ * over whatever is read, which goes on; `down` in its place where Claude stopped on an error. `isDue`
+ * is asked last, as a voice that had stopped takes seconds to start. Gives 'mic' when a microphone
+ * records, which hears no chime, or the problem that kept it from being heard.
  */
-export async function chimeAlone($: $, s: Settings, isDue: () => boolean): Promise<boolean> {
+export async function chimeAlone($: $, s: Settings, isDue: () => boolean, isStop = false): Promise<Problem | 'mic' | null> {
   const sound = await settingNow($, s, 'chime')
-  if (sound === 'off' || (await ensureUp($, s)) !== null) return true
+  if (sound === 'off') return null
+  const problem = await ensureUp($, s)
+  if (problem !== null) return problem
   // Only a claim says whether a microphone records. It is given back at once: a chime is no one's turn.
   const owner = crypto.randomUUID()
   const claimed = await call($, '/v1/claim', { owner, yields: true, ignores_mic: !(await settingNow($, s, 'micPause')) })
   if (claimed.ok && claimed.data.granted === true) await call($, '/v1/release', { owner })
-  if (!claimed.ok || claimed.data.reason === 'mic') return false
-  if (isDue()) await chimeOver($, s, sound, owner)
-  return true
+  if (!claimed.ok) return problemOf(claimed, 'voice-down')
+  if (claimed.data.reason === 'mic') return 'mic'
+  return isDue() ? chimeOver($, s, isStop ? 'down' : sound, owner) : null
 }
 
 /**
  * Has the chime alone say that the answer with text `mark` is ready, with auto-read off. Not one
  * being read already, played by hand before it was all written, nor once the person has moved on.
  */
-export async function chimeReady($: $, s: Settings, mark: string) {
+export async function chimeReady($: $, s: Settings, mark: string): Promise<Problem | 'mic' | null> {
   const asOf = leaves
-  if (run?.mark !== mark) await chimeAlone($, s, () => asOf === leaves)
+  return run?.mark === mark ? null : chimeAlone($, s, () => asOf === leaves)
 }
 
 /** How many chimes have been picked, so one still waiting for the voice to start gives way to a later pick. */
@@ -829,14 +836,14 @@ let chimesPicked = 0
 
 /**
  * Has a chime just picked heard, starting the voice if it is not up, over a reading that goes on.
- * All picks are one owner's, whose last chime the service ends as the next begins. Where there is
- * no voice to play it, the pick is kept all the same, in silence.
+ * All picks are one owner's, whose last chime the service ends as the next begins. Where it cannot be
+ * heard, the pick is kept all the same, and a box says why, under the menu it was picked in.
  */
 export async function hearChime($: $, s: Settings, sound: Chime) {
   const pick = (chimesPicked += 1)
   if (sound === 'off') return
-  const problem = await ensureUp($, s)
-  if (problem === null && pick === chimesPicked) await chimeOver($, s, sound, 'chime-pick')
+  const problem = (await ensureUp($, s)) ?? (pick === chimesPicked ? await chimeOver($, s, sound, 'chime-pick') : null)
+  if (problem !== null && pick === chimesPicked) await showProblem($, s, HELLO, problem)
 }
 
 /** Stops what this reading is playing; it keeps the voice. */
@@ -857,16 +864,11 @@ async function letGo($: $, r: Run) {
 }
 
 /**
- * Says why the reading cannot go on, and ends it; a voice not installed is offered for install
- * instead. An update says nothing: the turn's answer will, once, rather than each of them.
+ * Says in a box why the reading cannot go on, and ends it. An update says nothing: the turn's
+ * answer will, once, rather than each of them.
  */
-async function fail($: $, r: Run, why: string, problem?: Problem) {
-  if (r.isUpdate) return close($, r)
-  if (problem?.code === 'not-installed' || problem?.code === 'no-model') {
-    await offerInstall($, r.id, !isOwnServer(r.s, await place($)))
-  } else {
-    $.ui.toast(`Could not read this aloud: ${why}`)
-  }
+async function fail($: $, r: Run, problem: Problem) {
+  if (!r.isUpdate) await showProblem($, r.s, r.id, problem)
   await close($, r)
 }
 

@@ -28,6 +28,8 @@ const DRAWN_KEPT = 200
  * earlier, where no turn has finished in this session yet. Not session state: drawing writes it.
  */
 let lastDrawn: { id: string; text: string } | null = null
+/** The one drawn before it. */
+let drawnBefore: { id: string; text: string } | null = null
 
 /**
  * Claude Code's own lines in a reply's place, which are not replies: the one for a prompt a hook
@@ -36,7 +38,18 @@ let lastDrawn: { id: string; text: string } | null = null
  */
 export function isEngineLine(text: string): boolean {
   const said = text.trim()
-  return said.startsWith('Prompt dropped by a hook') || said === 'No response requested.'
+  return /^(?:Prompt dropped by a hook|API Error: |You've hit your [\w' ]*limit)/.test(said) || said === 'No response requested.' || errorLines.has(said)
+}
+
+/** The lines Claude Code wrote of the errors that ended a turn in this session, as `classic.StopFailure` gives them: most are known by how they begin too. */
+const errorLines = new Set<string>()
+
+/** Notes such a line. It may have been drawn already, as a reply: it is the last one no more. */
+export function noteEngineLine(text: string) {
+  errorLines.add(text.trim())
+  if (lastDrawn === null || !isEngineLine(lastDrawn.text)) return
+  drawnOrder.delete(lastDrawn.id)
+  lastDrawn = drawnBefore
 }
 
 /**
@@ -86,7 +99,7 @@ export function conversationNow(): number {
 
 /** The conversation begins again, with /clear, /resume or /branch; a cleared one takes its last answer with it. */
 export function beginAgain(isCleared: boolean) {
-  if (isCleared) lastDrawn = null
+  if (isCleared) lastDrawn = drawnBefore = null
   conversation += 1
 }
 
@@ -101,6 +114,7 @@ export function noteDrawn(id: string, text: string): string[] {
   drawnOrder.set(id, order)
   drawnBlocks.delete(mark)
   drawnBlocks.set(mark, id)
+  if (lastDrawn?.id !== id) drawnBefore = lastDrawn
   lastDrawn = { id, text }
   if (drawnBlocks.size > DRAWN_KEPT) drawnBlocks.delete(drawnBlocks.keys().next().value ?? '')
   // The first block drawn with the text of an answer read before it was drawn is that answer's.
@@ -129,6 +143,11 @@ export function noteUpdate(text: string, after: number): string {
   const id = `update:${crypto.randomUUID()}`
   awaitedBlock = { mark: markOf(text), id, after }
   return id
+}
+
+/** The block of the reply at the foot of the conversation, where a box of no reply's own shows; undefined with none drawn. */
+export function newestReply(): string | undefined {
+  return lastDrawn === null ? undefined : [...drawnOrder.keys()].at(-1)
 }
 
 /** The last answer: the one that finished last in this session, else the reply drawn last. */

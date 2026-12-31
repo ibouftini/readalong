@@ -18,8 +18,9 @@ $Uninstall = $args -contains '--uninstall'
 function Say($Text) {
   if ($Json) { [Console]::Out.WriteLine('{"step":"uv","text":"' + $Text + '"}') } else { [Console]::Out.WriteLine("`n==> $Text") }
 }
-function Fail($Text) {
-  if ($Json) { [Console]::Out.WriteLine('{"step":"failed","error":"' + $Text + '"}') } else { [Console]::Error.WriteLine("`nSetup stopped: $Text") }
+# Why it stops, and the problem's name in hooks/problems.ts.
+function Fail($Text, $Code) {
+  if ($Json) { [Console]::Out.WriteLine('{"step":"failed","error":"' + $Text + '","code":"' + $Code + '"}') } else { [Console]::Error.WriteLine("`nSetup stopped: $Text") }
   exit 1
 }
 
@@ -80,7 +81,7 @@ try {
     if (-not $Why) { $Why = $Said | Select-Object -Last 1 }
     if (-not $Why) { $Why = 'no reason given' }
     $Why = $Why -replace '[\x00-\x1f"\\]+', ' '
-    Fail "uv could not be fetched from astral.sh ($Why); install it yourself (https://docs.astral.sh/uv/), then run this again"
+    Fail "uv could not be fetched from astral.sh ($Why); install it yourself (https://docs.astral.sh/uv/), then run this again" 'download-failed'
   }
 }
 

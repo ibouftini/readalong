@@ -87,8 +87,9 @@ VERSION = '0.3.1'
 # What the plugin and the service must agree on; raised when a route changes its meaning.
 PROTOCOL = 6
 DEFAULT_PORT = 8881
-# The chimes, by name: each is DIR/chimes/<name>.wav. The plugin's settings offer the same.
-CHIMES = ('rise', 'ripple', 'chord')
+# The chimes, by name: each is DIR/chimes/<name>.wav. The plugin's settings offer the same, but for
+# `down`, which says in place of the one picked that Claude stopped on an error.
+CHIMES = ('rise', 'ripple', 'chord', 'down')
 MAX_INPUT = 4000
 MAX_BODY = 1 << 20
 MAX_CLIPS = 300
@@ -145,7 +146,10 @@ def ask(request: urllib.request.Request, timeout: float) -> Any:
 
 
 class Refused(Exception):
-    """A request that cannot be answered as asked; `status` is the HTTP status, `code` names the case."""
+    """
+    A request that cannot be answered as asked; `status` is the HTTP status, `code` names the case: one
+    the plugin handles by itself, or a problem by its name in hooks/problems.ts, which it tells the person.
+    """
 
     def __init__(self, status: int, message: str, code: str = '') -> None:
         super().__init__(message)
@@ -241,20 +245,25 @@ def runtime_dir() -> str:
     return os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
 
 
-def why_silent() -> str:
-    """Why nothing played on this computer would be heard; empty where it would be, as far as can be told."""
+def silent_as() -> str:
+    """The problem (hooks/problems.ts) that keeps sound from being heard on this computer; empty where none does, as far as can be told."""
     names = player_names()
     if IS_WINDOWS or sys.platform == 'darwin' or names == ['null']:
         return ''
     if not any(is_installed(name) for name in names):
-        return f'no audio player was found; {no_player_hint()}'
+        return 'no-player'
     # A container on Windows runs on WSL's kernel too, but cannot have Windows play the sound.
-    if (is_wsl() and is_installed('powershell')) or has_sound_output():
-        return ''
-    return (
-        'this computer has no sound output, and the voice plays on the computer Claude Code runs on: '
-        'over SSH or in a container, that is not the one you listen to'
-    )
+    return '' if (is_wsl() and is_installed('powershell')) or has_sound_output() else 'no-output'
+
+
+def why_silent() -> str:
+    """The same, in words."""
+    return {
+        '': '',
+        'no-player': f'no audio player was found; {no_player_hint()}',
+        'no-output': 'this computer has no sound output, and the voice plays on the computer Claude Code runs on: '
+        'over SSH or in a container, that is not the one you listen to',
+    }[silent_as()]
 
 
 def no_player_hint() -> str:
@@ -274,6 +283,8 @@ class Play:
         self.overlay = overlay
         self.state = 'playing'
         self.error = ''
+        # Which problem kept it from being heard, by its name in hooks/problems.ts.
+        self.code = ''
         self.proc: subprocess.Popen[bytes] | None = None
         # Why it was stopped, once it has been asked to: 'stopped', 'taken' or 'mic'.
         self.stop_as: str | None = None
@@ -517,6 +528,7 @@ class Voice:
 
     def _run(self, play: Play, path: Path, seconds: float, wanted: str) -> None:
         why = f'no audio player was found; {no_player_hint()}'
+        code = 'no-player'
         try:
             for name in self._candidates(wanted):
                 command = player_command(name, path, seconds)
@@ -546,20 +558,22 @@ class Voice:
                 if proc.returncode == 0:
                     return self._settle(play, 'done')
                 why = errors.decode(errors='replace').strip() or f'{name} exited with {proc.returncode}'
+                code = silent_as() or 'sound-failed'
                 if wanted == 'auto':
                     # A player that cannot reach the sound server (pw-play without PipeWire) gives
                     # way to the next, and is tried again later.
                     with self.lock:
                         self.broken[name] = time.monotonic()
                     log(f'{name} could not play: {why}')
-            self._settle(play, 'failed', why)
+            self._settle(play, 'failed', why, code)
         except Exception as err:  # never leave a waiter hanging
-            self._settle(play, 'failed', str(err))
+            self._settle(play, 'failed', str(err), 'sound-failed')
 
-    def _settle(self, play: Play, state: str, error: str = '') -> None:
+    def _settle(self, play: Play, state: str, error: str = '', code: str = '') -> None:
         with self.lock:
             play.state = state
             play.error = error
+            play.code = code
             if self.current is play:
                 self.current = None
                 self.seen = time.monotonic()
@@ -941,13 +955,12 @@ def from_upstream(upstream: str, text: str, voice: str, speed: float) -> tuple[b
             audio = response.read()
             starts = response.headers.get('X-Word-Starts', '')
     except urllib.error.HTTPError as err:
-        said = err.read(300).decode(errors='replace').strip()
-        detail = f' ({said})' if said else ''
-        raise Refused(502, f'{upstream} answered {err.code}{detail}; check that it has the voice "{voice}"', 'upstream-refused') from err
+        # Not what it says: it may repeat the text.
+        raise Refused(502, f'{upstream} answered {err.code}', 'server-refused') from err
     except (urllib.error.URLError, OSError) as err:
-        raise Refused(502, f'nothing answers at {upstream}', 'upstream-down') from err
+        raise Refused(502, f'nothing answers at {upstream}', 'server-down') from err
     if audio[:4] != b'RIFF' or audio[8:12] != b'WAVE':
-        raise Refused(502, f'{upstream} did not answer with WAV audio', 'upstream-refused')
+        raise Refused(502, f'{upstream} did not answer with WAV audio', 'server-refused')
     try:
         words = [int(float(ms)) for ms in starts.split(',')] if starts.strip() else []
     except ValueError:
@@ -1404,12 +1417,14 @@ class Service:
         if self.kokoro is None:
             raise Refused(503, 'the voice model is not installed', 'no-model')
         if voice not in self.voices:
-            raise Refused(400, f'there is no voice called "{voice}"; the readalong voice has: {", ".join(sorted(self.voices))}', 'unknown-voice')
+            raise Refused(400, f'there is no voice called "{voice}"; the readalong voice has: {", ".join(sorted(self.voices))}', 'server-refused')
         try:
             with self.making:
                 samples, rate, starts = speak(self.kokoro, text, voice, speed, language, english)
         except Exception as err:  # a phonemizer or runtime failure on odd input
-            raise Refused(500, f'synthesis failed: {err}') from err
+            # By its kind alone, as what it says may hold the text.
+            log(f'a sentence could not be made ({type(err).__name__})')
+            raise Refused(500, f'synthesis failed ({type(err).__name__})', 'sentence-failed') from err
         return to_wav(samples, rate), starts
 
     def clip(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -1444,7 +1459,7 @@ class Service:
         play = self.voice.play(path, seconds, owner, wanted, body.get('overlay') is True)
         if 'sound' not in body and play.state != 'failed':
             self.heard = (str(body.get('session') or ''), time.monotonic() + seconds)
-        return {'play': play.id, 'state': play.state, 'error': play.error}
+        return {'play': play.id, 'state': play.state, 'error': play.error, 'code': play.code}
 
     def wait(self, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -1454,7 +1469,7 @@ class Service:
         play = self.voice.wait(str(body.get('play') or ''), seconds)
         if play is None:
             raise Refused(404, 'no such play', 'unknown-play')
-        return {'state': play.state, 'error': play.error}
+        return {'state': play.state, 'error': play.error, 'code': play.code}
 
 
 def language_of(body: dict[str, Any]) -> str:
@@ -1908,7 +1923,7 @@ def start(args: argparse.Namespace) -> int:
         return 0
     if answer is not None and not is_ours(answer):
         print(f'port {args.port} is used by another program', file=sys.stderr)
-        return 1
+        return EXIT_PORT_TAKEN
     proc = None
     log_path = data / 'server.log'
     if answer is None:
@@ -1934,8 +1949,8 @@ def start(args: argparse.Namespace) -> int:
         time.sleep(0.2)
     if proc is not None and proc.poll() == EXIT_PORT_TAKEN and not is_ours(probe(url)):
         print(f'port {args.port} is used by another program', file=sys.stderr)
-    else:
-        print(f'the voice did not answer within {args.seconds:g} seconds:\n{tail(log_path)}', file=sys.stderr)
+        return EXIT_PORT_TAKEN
+    print(f'the voice did not answer within {args.seconds:g} seconds:\n{tail(log_path)}', file=sys.stderr)
     return 1
 
 
@@ -1964,10 +1979,11 @@ def stop(args: argparse.Namespace) -> int:
 
 
 def sound(args: argparse.Namespace) -> int:
-    """Whether this computer can be heard, for the installer to ask before it downloads anything."""
+    """Whether this computer can be heard, for the installer to ask before it downloads anything: why not, and the problem's name."""
     why = why_silent()
     if why:
         print(why, file=sys.stderr)
+        print(silent_as())
     return 1 if why else 0
 
 

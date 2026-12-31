@@ -7,12 +7,14 @@ import type { EngineInterface, RenderElement, RenderInput, TextProps } from 'cla
 import { conversationNow, noteDrawn, unreadLanguage, voiceOf, whyUnread } from './answers'
 import { iconSvg } from './icons'
 import type { IconName } from './icons'
-import { dismissInstall, runInstall } from './install'
+import { dismissInstall, offerInstall, runInstall } from './install'
 import { shortcut } from './keys'
 import { openPanel, refreshService } from './panel'
 import { pick, settingsNow } from './picks'
 import type { Now } from './picks'
 import { isReading, noteMoves, nudgeSpeed, placeOf, start, step, stop, toggle, wordNow } from './reader'
+import { isProblem } from './problems'
+import { clearProblem, openReport } from './report'
 import { hasOwnServer } from './service'
 import { advancedSection, clickArea, CONTROL_WIDTH, framePad, LIFT, litBy, picksFor, ROW_GAP, settingsGroups, settingsRows } from './settings'
 import { drawSetup } from './setup'
@@ -20,6 +22,7 @@ import { colorHex, speedLabel } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
 import type { Block, Piece, Reading, Run, Sentence } from './text'
+import { drawTrouble } from './trouble'
 import { breaksOf, ELEMENTS, elementsOf, gapAbove, isGapBefore, isTallerThanWindow, isTitle, linesOfReply, movesOf, roomOf, silentHeight, TEXT_LINES, textOf, WINDOW_LINES, windowOf } from './window'
 import type { Notice, Player } from '../types'
 
@@ -34,6 +37,7 @@ const menuFor = atom({ plugin: 'readalong', key: 'menu' } as const, null)
 const advancedState = atom({ plugin: 'readalong', key: 'advanced' } as const, false)
 const setupState = atom({ plugin: 'readalong', key: 'setup' } as const, null)
 const noticeState = atom({ plugin: 'readalong', key: 'notice' } as const, null)
+const troubleState = atom({ plugin: 'readalong', key: 'trouble' } as const, null)
 
 /** The terminal's loading spinner; the editor turns Lucide's loader icon instead. */
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
@@ -110,7 +114,18 @@ export async function drawReply($: $, s: Settings, e: ReplyEvent, drawn: RenderE
       if (asked === conversationNow()) await begin()
     })
   }
-  const setupBox = setup !== null && owns(setup.id) ? drawSetup(ui, setup, () => void install(), () => void dismissInstall($), e.surface) : null
+  // What a voice or a chime picked in the menu met is no reply's: it shows under the menu.
+  const isHere = (id: string) => owns(id) || (id === '' && menu !== null)
+  const report = () => void openReport($, s, own, isProblem(setup?.text) ? setup.text : null, e.surface)
+  const setupBox = setup !== null && isHere(setup.id) ? drawSetup(ui, setup, () => void install(), () => void dismissInstall($), report, e.surface) : null
+  const trouble = await read($, troubleState)
+  const mend = async () => {
+    await clearProblem($)
+    if (trouble?.name !== 'voice-outdated') return begin()
+    await offerInstall($, own, !(await hasOwnServer($, s)))
+    await install()
+  }
+  const troubleBox = trouble !== null && isHere(trouble.id) ? drawTrouble($, s, ui, e.surface, trouble, () => void mend()) : null
 
   // A drawing only draws: reading starts from a press, or from turn.complete for auto-read.
   if (playing === null || !owns(playing.id) || playing.mark !== mark) {
@@ -125,6 +140,7 @@ export async function drawReply($: $, s: Settings, e: ReplyEvent, drawn: RenderE
         {noticeBox}
         {setupBox}
         {menu}
+        {troubleBox}
         {drawn}
       </Box>
     )
