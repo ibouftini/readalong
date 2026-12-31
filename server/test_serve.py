@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import shutil
 import socket
 import struct
@@ -166,6 +167,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual((status, said['code']), (502, 'upstream-refused'))
         status, said = self.ask('/v1/clips', {'input': 'Hi.', 'upstream': f'http://127.0.0.1:{free_port()}'})
         self.assertEqual((status, said['code']), (502, 'upstream-down'))
+
+    def test_a_request_too_large_is_refused_before_it_is_read(self) -> None:
+        with socket.create_connection(('127.0.0.1', self.port), timeout=10) as client:
+            client.sendall(f'POST /v1/clips HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Readalong-Token: {self.token}\r\nContent-Length: {1 << 30}\r\n\r\n'.encode())
+            self.assertIn(b' 413 ', client.recv(4096).split(b'\r\n')[0])
 
     def test_a_language_the_voice_does_not_read_is_refused(self) -> None:
         status, said = self.ask('/v1/clips', {'input': 'こんにちは。', 'voice': 'af_heart', 'lang': 'ja'})
@@ -409,6 +415,307 @@ def the_service() -> Any:
     return serve
 
 
+class Clock:
+    """Time that passes only when a test says so: serve.py's `time` in a test."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+class Player:
+    """A player's process in a test: its sound goes on until it is told to end."""
+
+    def __init__(self, command: list[str], **_: object) -> None:
+        self.name = command[0]
+        self.returncode: int | None = None
+        self.over = threading.Event()
+
+    def end(self, code: int = 0) -> None:
+        self.returncode = code
+        self.over.set()
+
+    def terminate(self) -> None:
+        self.end(-15)
+
+    def communicate(self) -> tuple[bytes, bytes]:
+        self.over.wait()
+        return b'', b'it broke'
+
+
+class VoiceCase(unittest.TestCase):
+    """The one voice, its players and its clock the test's own."""
+
+    def setUp(self) -> None:
+        self.serve = the_service()
+        self.clock = Clock()
+        self.started: list[Player] = []
+        self.patch(self.serve, 'time', self.clock)
+        self.patch(self.serve, 'log', lambda message: None)
+        self.patch(self.serve, 'player_names', lambda: ['player'])
+        self.patch(self.serve, 'player_command', lambda name, path, seconds: [name])
+        self.patch(self.serve.subprocess, 'Popen', self.start)
+        self.voice = self.serve.Voice()
+
+    def patch(self, where: Any, name: str, by: Any) -> None:
+        patched = unittest.mock.patch.object(where, name, by)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def start(self, command: list[str], **_: object) -> Player:
+        self.started.append(Player(command))
+        self.addCleanup(self.started[-1].end)
+        return self.started[-1]
+
+
+class VoiceTest(VoiceCase):
+    def play(self) -> Any:
+        return self.voice.play(Path('x.wav'), 1, 'reader', 'auto', False)
+
+    def test_a_stop_pressed_before_the_player_has_started_is_heeded(self) -> None:
+        self.voice.claim('reader', False)
+
+        def command(*_: object) -> list[str]:
+            self.voice.stop('reader')
+            return ['player']
+
+        self.patch(self.serve, 'player_command', command)
+        play = self.play()
+        self.assertTrue(play.done.wait(5), 'it plays on')
+        self.assertEqual((play.state, self.started), ('stopped', []))
+
+    def test_a_stop_pressed_as_the_player_starts_is_heeded(self) -> None:
+        self.voice.claim('reader', False)
+
+        def popen(command: list[str], **_: object) -> Player:
+            self.voice.stop('reader')
+            return self.start(command)
+
+        self.patch(self.serve.subprocess, 'Popen', popen)
+        play = self.play()
+        self.assertTrue(play.done.wait(5), 'it plays on')
+        self.assertEqual((play.state, self.started[0].returncode), ('stopped', -15))
+
+    def test_a_session_killed_while_it_read_does_not_hold_the_voice(self) -> None:
+        self.voice.claim('reader', False)
+        play = self.play()
+        self.clock.now += 60
+        self.assertEqual(self.voice.claim('answer', True), (False, 'heard'), 'a long sentence was cut off')
+        self.started[0].end()
+        self.assertTrue(play.done.wait(5))
+        # Between two sentences it is still heard; silent for a minute, it has gone.
+        self.assertEqual(self.voice.claim('answer', True), (False, 'heard'))
+        self.clock.now += 60
+        self.assertEqual(self.voice.claim('answer', True), (True, ''))
+
+    def test_a_player_that_fails_is_left_out_for_a_while(self) -> None:
+        self.patch(self.serve, 'player_names', lambda: ['broken', 'working'])
+        self.patch(self.serve, 'is_installed', lambda name: True)
+
+        def popen(command: list[str], **_: object) -> Player:
+            player = self.start(command)
+            player.end(1 if player.name == 'broken' else 0)
+            return player
+
+        self.patch(self.serve.subprocess, 'Popen', popen)
+        self.voice.claim('reader', False)
+        for wait, tried in ((0, ['broken', 'working']), (0, ['working']), (600, ['broken', 'working'])):
+            self.clock.now += wait
+            self.started.clear()
+            play = self.play()
+            self.assertTrue(play.done.wait(5))
+            self.assertEqual((play.state, [player.name for player in self.started]), ('done', tried))
+
+
+class AnyOrderTest(VoiceCase):
+    """
+    Three readings claim, play, stop and let go in an order drawn from a seed, while a microphone
+    comes and goes. What happens as a player starts is drawn too: a stop is easily lost there.
+    One thing happens at a time, so a seed always gives the same steps. After each, the voice is
+    compared with `heard` and `sounding`, what it should be doing.
+    """
+
+    SEEDS = range(1000)
+    STEPS = 25
+
+    def test_the_voice_keeps_its_promises_in_any_order(self) -> None:
+        self.patch(self.serve, 'player_command', self.command)
+        for seed in self.SEEDS:
+            self.random = random.Random(seed)
+            self.said: list[str] = []
+            self.depth = 0
+            self.wrong = ''
+            self.is_recording = False
+            self.voice = self.serve.Voice(lambda: self.is_recording)
+            self.readers = ['a', 'b', 'c']
+            self.silenced: set[str] = set()
+            self.heard: str | None = None
+            self.ignores_mic = False
+            self.seen = 0.0
+            self.sounding: dict | None = None
+            self.sounds: dict[str, dict] = {}
+            for _ in range(self.STEPS):
+                self.step()
+                self.compare()
+                if self.wrong != '':
+                    self.fail(f'seed {seed}: {self.wrong}, after: {"; ".join(self.said)}')
+            for sound in self.sounds.values():
+                if 'player' in sound:
+                    sound['player'].end()
+
+    def expect(self, found: object, wanted: object, what: str) -> None:
+        if found != wanted and self.wrong == '':
+            self.wrong = f'{what} is {found}, not {wanted}'
+
+    def compare(self) -> None:
+        for sound in self.sounds.values():
+            if sound['end'] != '' and 'play' in sound and not sound.get('is_checked'):
+                sound['is_checked'] = True
+                self.expect(sound['play'].state if sound['play'].done.wait(5) else 'playing on', sound['end'], sound['name'])
+        going = [name for name, sound in self.sounds.items() if 'player' in sound and sound['player'].returncode is None]
+        self.expect(going, [self.sounding['name']] if self.sounding is not None else [], 'what sounds')
+
+    def silence(self, end: str) -> None:
+        if self.sounding is not None:
+            self.sounding['end'] = end
+            self.sounding = None
+            self.seen = self.clock.now
+
+    # The two moments of a start in which something else may happen.
+
+    def command(self, name: str, path: Path, seconds: float) -> list[str]:
+        self.meanwhile()
+        return [path.name]
+
+    def start(self, command: list[str], **_: object) -> Player:
+        self.meanwhile()
+        self.sounds[command[0]]['player'] = Player(command)
+        return self.sounds[command[0]]['player']
+
+    def meanwhile(self) -> None:
+        if self.depth < 2 and self.wrong == '' and self.random.random() < 0.3:
+            self.depth += 1
+            self.step()
+            self.depth -= 1
+
+    def step(self) -> None:
+        # Alone, a sound may end and time may pass; as a player starts, neither does.
+        does = ['claim', 'claim', 'answer', 'play', 'play', 'play', 'stop', 'release', 'microphone'] + (['end', 'end', 'time'] if self.depth == 0 else [])
+        do = self.random.choice(does)
+        # The reading heard does as much as the others together.
+        owner = self.heard if self.heard is not None and self.random.random() < 0.5 else self.random.choice(self.readers)
+        self.said.append(f'{"meanwhile " * self.depth}{owner if do not in ("end", "time", "microphone") else "the"} {do}')
+        now = self.clock.now
+        if do in ('claim', 'answer'):
+            yields, ignores = do == 'answer', self.random.random() < 0.2
+            is_other_heard = self.heard not in (None, owner) and (self.sounding is not None or now - self.seen < 15)
+            if yields and not ignores and self.is_recording:
+                wanted: object = (False, 'mic')
+            elif owner in self.silenced:
+                wanted = 'refused: mic'
+            elif yields and is_other_heard:
+                wanted = (False, 'heard')
+            else:
+                wanted = (True, '')
+                if self.heard != owner:
+                    self.silence('taken')
+                self.heard, self.ignores_mic, self.seen = owner, ignores, now
+            self.expect(self.ask(self.voice.claim, owner, yields, ignores), wanted, f'the answer to {owner}')
+        elif do == 'play':
+            name = f'{owner}-{len(self.said)}'
+            wanted = 'refused: mic' if owner in self.silenced else 'refused: not-heard' if self.heard != owner else None
+            if wanted is None:
+                self.silence('stopped')
+                self.sounding = self.sounds[name] = {'name': name, 'owner': owner, 'end': ''}
+                self.seen = now
+            play = self.ask(self.voice.play, Path(name), 1, owner, 'auto', False)
+            if wanted is None and not isinstance(play, str):
+                self.sounds[name]['play'] = play
+            else:
+                self.expect(play, wanted, f'the answer to {owner}')
+        elif do in ('stop', 'release'):
+            if self.sounding is not None and self.sounding['owner'] == owner:
+                self.silence('stopped')
+            if do == 'release' and self.heard == owner:
+                self.heard = None
+            (self.voice.stop if do == 'stop' else self.voice.release)(owner)
+        elif do == 'microphone':
+            self.is_recording = not self.is_recording
+            if self.is_recording and self.heard is not None and not self.ignores_mic:
+                self.silenced.add(self.heard)
+                # Its session reads on under a new name, or asks again under the old one.
+                if self.random.random() < 0.5:
+                    self.readers = [f'{name}+' if name == self.heard else name for name in self.readers]
+                self.silence('mic')
+                self.heard = None
+            if self.is_recording:
+                self.voice.hush()
+        elif do == 'time':
+            self.clock.now += self.random.choice([5, 20])
+        elif self.sounding is not None:
+            player = self.sounding['player']
+            self.silence('done')
+            player.end()
+
+    def ask(self, route: Any, *given: object) -> Any:
+        try:
+            return route(*given)
+        except self.serve.Refused as err:
+            return f'refused: {err.code}'
+
+
+class KeptTest(unittest.TestCase):
+    """What the service keeps, and for how long."""
+
+    def setUp(self) -> None:
+        self.serve = the_service()
+        self.folder = Path(tempfile.mkdtemp(prefix='readalong-test-'))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.clock = Clock()
+        patched = unittest.mock.patch.object(self.serve, 'time', self.clock)
+        patched.start()
+        self.addCleanup(patched.stop)
+        with unittest.mock.patch.dict(os.environ, {'READALONG_MIC': 'off'}):
+            self.service = self.serve.Service(self.folder, self.folder, 'token')
+
+    def test_the_audio_used_longest_ago_is_deleted(self) -> None:
+        clips = self.service.clips
+        with unittest.mock.patch.object(self.serve, 'MAX_CLIPS', 2):
+            first, second = (clips.add((text, 'v', 1.0, ''), silence(10), []) for text in ('One.', 'Two.'))
+            self.assertIs(clips.find(('One.', 'v', 1.0, '')), first)
+            third = clips.add(('Three.', 'v', 1.0, ''), silence(10), [])
+        self.assertEqual({path.name for path in self.folder.iterdir()}, {first.path.name, third.path.name})
+        self.assertIsNone(clips.find(('Two.', 'v', 1.0, '')))
+        self.assertIsNone(clips.get(second.id))
+
+    def test_a_session_gone_silent_is_no_longer_open(self) -> None:
+        self.service.session({'session': 'killed'})
+        self.service.session({'session': 'open'})
+        for _ in range(4):  # one says every 30 s that it is open, the other nothing more
+            self.clock.now += 30
+            self.service.session({'session': 'open'})
+        self.assertEqual(self.service.open_sessions(), 1)
+        self.assertIsNone(self.service.alone_for())
+        self.clock.now += 150
+        # Counted from when it was given up, 90 s after its last word: the voice exits at 60.
+        self.assertEqual(self.service.alone_for(), 60)
+
+    def test_one_sentence_is_made_at_a_time(self) -> None:
+        # The voice's engine uses every core, and espeak-ng cannot read two sentences at once.
+        def speak(*_: object) -> tuple[None, int, list[int]]:
+            self.assertTrue(self.service.making.locked())
+            return None, 24000, []
+
+        self.service.kokoro, self.service.voices = unittest.mock.Mock(), {'v'}
+        with unittest.mock.patch.object(self.serve, 'speak', speak), unittest.mock.patch.object(self.serve, 'to_wav', lambda *_: b''):
+            self.assertEqual(self.service.synthesize('Hi.', 'v', 1.0), (b'', []))
+
+
 class DictationTest(unittest.TestCase):
     """What macOS's dictation announces, and what the voice does about it, on any system."""
 
@@ -454,6 +761,15 @@ class DictationTest(unittest.TestCase):
         for said in ('WillStartListening', 'DidExitDictationMode'):
             voice.heed_dictation(said)
         self.assertEqual(voice.claim('answer', True), (False, 'mic'))
+
+    def test_a_late_end_does_not_end_the_next_dictation(self) -> None:
+        voice = self.voice
+        for said in ('WillStartListening', 'StartedListening', 'StoppedListening', 'WillStartListening', 'StartedListening'):
+            voice.heed_dictation(said)
+        voice.heed_dictation('DidExitDictationMode')  # the first one's
+        self.assertEqual(voice.claim('answer', True), (False, 'mic'))
+        voice.heed_dictation('StoppedListening')
+        self.assertEqual(voice.claim('answer', True), (True, ''))
 
     def test_a_hold_whose_end_is_never_heard_ends_by_itself(self) -> None:
         with unittest.mock.patch.object(self.serve, 'DICTATION_HOLD_S', 0.2):
@@ -1143,6 +1459,24 @@ class LifecycleTest(unittest.TestCase):
             time.sleep(0.2)
         self.assertIsNone(self.health(), 'the voice never idled out')
 
+    def test_no_audio_is_left_behind(self) -> None:
+        temporary = self.data / 'tmp'
+        left, others = temporary / 'readalong-clips-left', temporary / 'readalong-clips-others'
+        for folder in (left, others):
+            folder.mkdir(parents=True)
+            (folder / 'x.wav').write_bytes(silence(10))
+        os.utime(left, (time.time() - 86400,) * 2)  # a voice killed yesterday; the other's may be running
+        env = {**self.env, **{name: str(temporary) for name in ('TMPDIR', 'TEMP', 'TMP')}}
+        started = self.serve('start', env=env)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertFalse(left.exists())
+        self.assertEqual(len(list(temporary.glob('readalong-clips-*'))), 2)
+        self.assertEqual(self.serve('stop').returncode, 0)
+        deadline = time.monotonic() + 20
+        while len(list(temporary.glob('readalong-clips-*'))) > 1 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(list(temporary.glob('readalong-clips-*')), [others])
+
     def test_a_client_that_drops_its_connection_leaves_no_traceback(self) -> None:
         started = self.serve('start')
         self.assertEqual(started.returncode, 0, started.stderr)
@@ -1157,7 +1491,8 @@ class LifecycleTest(unittest.TestCase):
         self.assertIsNotNone(self.health())
         self.assertNotIn('Traceback', (self.data / 'server.log').read_text())
 
-    @unittest.skipUnless(sys.platform == 'darwin', 'dictation announces itself on macOS only')
+    # Every readalong on the Mac hears it, one reading aloud to its owner too: on CI alone.
+    @unittest.skipUnless(sys.platform == 'darwin' and os.environ.get('CI'), 'dictation announces itself on macOS only')
     def test_the_service_hears_dictation_announced_on_a_mac(self) -> None:
         # Sent by another process, as Apple's is, to the service in the background.
         started = self.serve('start')

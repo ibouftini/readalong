@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { parse } from '../hooks/text'
-import { say, sayable, sayCode, sayMath } from '../hooks/speech'
+import { parse, wordsOf } from '../hooks/text'
+import { markSecrets, say, sayable, sayCode, sayMath } from '../hooks/speech'
 
 const said = (markdown: string) => parse(markdown).sentences.map(s => s.speech)
 
@@ -254,4 +254,86 @@ test('two files of one name in a reply are said with their folder, wherever each
 test('a commit is told by its first characters where the sentence needs it, and left out where it does not', () => {
   expect(said('It came in with commit a1b2c3d4, not with 9f8e7d6c.')).toEqual(['It came in with commit eh 1 B 2, not with 9 F 8 E.'])
   expect(said('The commit `637ce7e` is pushed. The merge (637ce7e) went in.')).toEqual(['The commit is pushed.', 'The merge went in.'])
+})
+
+// Made up, and put together here so that no scanner takes them for real ones.
+const secret = {
+  anthropic: ['sk', 'ant', 'api03', 'Zk4QxR7vTn2LmWq9YbHs'].join('-'),
+  openai: ['sk', 'proj', 'a8Kd02mZpQ7rT5vXw1Yb', '3nLc9Jf6Hg4Sd8Kq2Wm'].join('-'),
+  github: ['ghp', '16C7e42F292c6912E7710c838347Ae178B4a'].join('_'),
+  aws: ['AKIA', 'Q3EXAMPLEKEY7ZTR'].join(''),
+  slack: ['xoxb', '1234567890', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('-'),
+  stripe: ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_'),
+  web: ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxIn0', 'c2lnbmF0dXJl'].join('.'),
+}
+const PEM = (name: string) => `-----${name} PRIVATE KEY-----`
+
+test('a key of a known shape is said as "a key"', () => {
+  for (const key of Object.values(secret)) {
+    expect(said(`It uses \`${key}\` here.`)).toEqual(['It uses a key here.'])
+    expect(said(`It uses ${key}.`)).toEqual(['It uses a key.'])
+  }
+  expect(said(`It holds ${PEM('BEGIN')} MIIEvQIBADANBgkqhkiG9w0BAQEF 4bYw== ${PEM('END')} alone.`)).toEqual(['It holds a key alone.'])
+})
+
+test('a password, and the value after a name that calls it a secret, are not read', () => {
+  expect(said('I set `DATABASE_PASSWORD=hunter2-Prod!` in the file.')).toEqual(['I set DATABASE_PASSWORD=a password in the file.'])
+  expect(said('Use `db_password: Winter2026!` and `token = "f3a9c1e7b2d84056"`.')).toEqual(['Use db_password: a password and token = "a key".'])
+  expect(said('Run `deploy --token=abc123secret`, or `deploy --token abc123secret4`.')).toEqual(['Run deploy --token=a key, or deploy --token.'])
+  expect(said('It sends `Authorization: Bearer 9f8e7d6c5b4a3f2e`.')).toEqual(['It sends Authorization: Bearer a key.'])
+  expect(said('Connect to `postgres://admin:s3cr3tpw@db/app`.')).toEqual(['Connect to postgres://admin:a password@db app.'])
+})
+
+test('a secret agrees with its sentence, as a commit does', () => {
+  const { anthropic: key, github } = secret
+  expect(said(`Your key is \`${key}\` and it works. The password is Tr0ub4dor.`)).toEqual(['Your key is on screen and it works.', 'The password is on screen.'])
+  expect(said(`The token ${github} leaked. Your key (${key}) is set.`)).toEqual(['The token leaked.', 'Your key is set.'])
+  expect(said(`Replace your \`${key}\` key with the \`${github}\` you made.`)).toEqual(['Replace your key with the key you made.'])
+  expect(said(`\`${key}\``)).toEqual(['a key'])
+})
+
+test('in another language a secret is said in its words', () => {
+  const { anthropic: key, github } = secret
+  expect(said(`Votre clé est \`${key}\` et elle fonctionne bien. Le mot de passe est \`Tr0ub4dor\`, il faut le changer.`)).toEqual([
+    "Votre clé est à l'écran et elle fonctionne bien.",
+    "Le mot de passe est à l'écran, il faut le changer.",
+  ])
+  expect(said(`Il faut remplacer \`${github}\` dans le fichier.`)).toEqual(['Il faut remplacer une clé dans le fichier.'])
+  expect(said(`Cambia \`${github}\` ahora mismo, por favor.`)).toEqual(['Cambia una clave ahora mismo, por favor.'])
+  expect(said(`Ich habe \`${github}\` in der Datei ersetzt.`)).toEqual(['Ich habe ein Token in der Datei ersetzt.'])
+})
+
+test('what only looks like a secret is read as before', () => {
+  for (const text of [
+    'Fill in the password field.',
+    'Then token = the next word, with max_tokens: 4096 and tokens: 4096.',
+    'Set API_KEY=YOUR_API_KEY, or sk-... or sk-ant-your-key-here.',
+    'Here password: string, secret: k8s-managed, token: base64url and password: SHA-256.',
+    'The password is PBKDF2-hashed, and the token is version v2.3.4-beta1.',
+    'It binds postgres://user:password@localhost to it.',
+    'The classes sk-fading-circle-container2 and npm_config_registry_v2.',
+    'Call hash(password=raw2) with secret=$SECRET2 and token=tokens2[0].',
+    'An image is data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA as text.',
+    'See handleSecretKeyRotationForUser2WithToken3Refresh next.',
+    `It starts with ${PEM('BEGIN')} and ends with ${PEM('END')} each time.`,
+  ]) expect(said(text)).toEqual([text])
+  // The characters that stand for a secret inside readalong, in a reply of their own.
+  expect(said('It holds \ufdd0\ufdd0 and \ufdd1 here.')).toEqual(['It holds and here.'])
+})
+
+test('a secret leaves the text, its sentences and the highlight as they are', () => {
+  const text = `Set it to ${secret.github} now. Then go on.`
+  const { blocks, sentences } = parse(text)
+  expect(blocks[0]!.runs.map(run => run.text).join('')).toBe(text)
+  expect(sentences.map(s => text.slice(s.start, s.end))).toEqual([`Set it to ${secret.github} now.`, 'Then go on.'])
+  // "a key" lights the key, and "now." the word after it.
+  expect(wordsOf(blocks[0]!, sentences[0]!).map(([from, to]) => text.slice(from, to))).toEqual(['Set', 'it', 'to', secret.github, secret.github, 'now'])
+})
+
+test('no text makes the search for secrets slow', () => {
+  const many = (unit: string) => unit.repeat(200_000 / unit.length)
+  const began = performance.now()
+  for (const text of [many('a'), many('-'), many('a1'), `token${many(' ')}x`, `password=${many('.')}(`, many('sk-'), many('token: '), many('://a:'), `${PEM('BEGIN')} ${many('a1B2')}`]) markSecrets(text)
+  // About 100 ms in all; a rule that looked again from each character would take minutes.
+  expect(performance.now() - began).toBeLessThan(5000)
 })

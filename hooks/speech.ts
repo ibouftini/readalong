@@ -248,16 +248,20 @@ function sayPath(token: string, at: number, whole: string, w: Words, twins: Twin
 }
 
 /**
- * Whether a code span is a path or a file's name, with or without a line: said by the
- * sentence's own rules ("reader point ts, ligne 42"), where any other code is said in English.
+ * Whether a code span is a path or a file's name, with or without a line, a commit's hash or a
+ * secret: said by the sentence's own rules ("reader point ts, ligne 42"), where any other code is
+ * said in English.
  */
 export function isFileLike(code: string): boolean {
-  return /[\\/]/.test(code) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim()) || HASH_ALONE.test(code.trim())
+  return /[\\/]/.test(code) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim()) || HASH_ALONE.test(code.trim()) || /^[\ufdd0\ufdd1]+$/.test(code)
 }
 
 /** A commit's hash: seven hexadecimal digits or more, letters and figures both. */
 const HASH = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g
 const HASH_ALONE = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}$/
+
+/** Whether a word is alone in parentheses or brackets. */
+const isAside = (before: string, after: string) => /[([]\s*$/.test(before) && /^\s*[)\]]/.test(after)
 
 /**
  * A commit's hash in a sentence. It says nothing to a listener, so it is left out where the
@@ -267,10 +271,64 @@ const HASH_ALONE = /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}$/
  */
 function sayHash(hash: string, before: string, after: string, isOnly: boolean, w: Words): string {
   const isNamed = isOnly && /\bcommits?\s+$/i.test(before)
-  const isAside = /[([]\s*$/.test(before) && /^\s*[)\]]/.test(after)
   const isBeforeTitle = before.trim() === '' && /^\s*[:–—-]?\s+\p{Lu}/u.test(after)
-  if (isNamed || isAside || isBeforeTitle) return ''
+  if (isNamed || isAside(before, after) || isBeforeTitle) return ''
   return [...hash.slice(0, 4)].map(c => (c === 'a' ? (w.letterA ?? 'A') : c.toUpperCase())).join(' ')
+}
+
+/** What each character of a secret stands as until it is said: two that Unicode keeps for no text, which no rule reads. */
+const MARKS = { key: '\ufdd0', password: '\ufdd1' }
+
+/** Keys by how they begin: Anthropic's and OpenAI's, Stripe's, GitHub's, GitLab's, npm's, Hugging Face's, Slack's, Google's, AWS's, and a JSON Web Token. */
+const KNOWN_KEY = /(?<![\w-])(?:sk-|[sr]k_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|glpat-|npm_|hf_|xox[a-z]-|xapp-|AIza|AKIA|ASIA|eyJ)[\w.-]{11,}\w/g
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?=[^-]*[\w+/]{16})[^-]*-----END [A-Z ]*PRIVATE KEY-----/g
+/** The password in "postgres://name:password@host". */
+const IN_ADDRESS = /(?<=:\/\/[^\s/:@]{0,60}:)[^\s/:@]+(?=@)/g
+
+/** What is written after one of `names`: "DB_PASSWORD=", where it is `given` to a program, "api_key: ", "--token ", "the password is ". */
+const after = (names: string) =>
+  new RegExp(
+    String.raw`(?![\s$/~]|(?:aes|base|sha)\d)(?<=(?:${names})\d?(?:(=)|["']?\s*[:=]\s*["'“]?|\s+(?:is|est|es|è|é|ist)(?:\s*:)?\s+["'“]?)|(?:--[\w-]{0,30}(?:${names})|bearer)\s+)` +
+      String.raw`[^\s"'“”,;&()[\]{}<>|\\]*[^\s"'“”,;&()[\]{}<>|\\.:?](?=[.:?]?(?:[\s"'“”,;&)\]}>|\\]|$))`,
+    'giu',
+  )
+const AFTER_KEY = after('(?:api|access|secret|private)[ _-]?key|token|secret|jeton')
+const AFTER_PASSWORD = after('pass(?:word|wd|phrase)?|pwd|mot de passe|contraseña|senha|passwort|wachtwoord')
+
+/** Whether a text holds `length` letters and figures in a row, `figures` at least among them, or a row of x: made up, not a word. */
+const isMadeUp = (text: string, length: number, figures: number) =>
+  /x{8}/i.test(text) || text.split(/[^A-Za-z0-9]+/).some(run => run.length >= length && /[A-Za-z]/.test(run) && (run.match(/\d/g) ?? []).length >= figures)
+
+/**
+ * A text with its secrets as MARKS, one for each character. It is for the listener, to whom forty
+ * characters in a row say nothing: a secret of a shape not known here is read.
+ */
+export function markSecrets(text: string): string {
+  const mark = (kind: keyof typeof MARKS, length: number, figures: number) => (secret: string, given?: unknown) =>
+    isMadeUp(secret, ...(given === '=' ? [6, 1] as const : [length, figures] as const)) ? MARKS[kind].repeat(secret.length) : secret
+  return text
+    // A reply's own.
+    .replace(/[\ufdd0\ufdd1]/g, ' ')
+    .replace(PRIVATE_KEY, mark('key', 1, 0))
+    .replace(KNOWN_KEY, mark('key', 12, 1))
+    .replace(IN_ADDRESS, mark('password', 6, 1))
+    .replace(AFTER_KEY, mark('key', 8, 2))
+    .replace(AFTER_PASSWORD, mark('password', 8, 2))
+}
+
+/** Words a second article would not follow: "the a key". */
+const DETERMINER = /(?<!\p{L})(?:the|an?|this|my|your|la|votre|ta|una|tu|su|a|uma|sua|das|ein|dein|de|een|je)\s+$/iu
+
+/**
+ * What is said for a secret: "a key". As a commit's hash, it is left out where the sentence stands
+ * without it: beside the word itself ("the token leaked"), or in parentheses.
+ */
+function saySecret(marks: string, before: string, after: string, w: Words): string {
+  const said = marks.startsWith(MARKS.key) ? w.secrets.key : w.secrets.password
+  const noun = said.replace(/^\S+ /, '')
+  const isNamed = new RegExp(`(?:${noun}|key|token|jeton|schlüssel)\\s+$`, 'iu').test(before) || /^\s+(?:key|token)\b/i.test(after)
+  if (isNamed || isAside(before, after)) return ''
+  return /\s(?:is|est|es|è|é|ist)(?:\s*:)?\s+["'“]?$/i.test(before) ? w.secrets.shown : DETERMINER.test(before) ? noun : said
 }
 
 /** An amount as written: "1,250,000", "1.4", "20". */
@@ -500,6 +558,7 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
     })
     // An identifier says nothing to a listener.
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+    .replace(/\ufdd0+|\ufdd1+/g, (marks: string, at: number, whole: string) => saySecret(marks, whole.slice(0, at), whole.slice(at + marks.length), w))
     .replace(HASH, (hash: string, at: number, whole: string) => sayHash(hash, whole.slice(0, at), whole.slice(at + hash.length), isOnlyHash, w))
     .replace(/(^|\s)[([]\s*[)\]]/g, '$1')
     // reader.ts:42, reader.ts:42-48: the file, then its line.

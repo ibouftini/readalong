@@ -193,10 +193,11 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   has not been checked. In a terminal, the line has the colour of the words. With the highlight off,
   the text not read yet is dim, so you still see the place, unless you picked **Plain** under Unread.
 - **What is read.** File paths, line numbers, dates, prices, units and simple maths are read as words.
-  Links are read by their text. Code blocks, tables, formulas on their own lines (`$$ … $$`) and
-  web addresses are skipped, and the voice says so in a word or two: "code, 3 lines", "table, 4
-  rows", "link". It also says the numbers of a list, and "done" or "to do" for a checkbox. To skip in
-  silence, open **Advanced** in the gear menu and pick **Silent** under Skipped.
+  Links are read by their text. A key or a password that readalong recognises is said as "a key" or "a
+  password", and one it does not recognise is read aloud. Code blocks, tables, formulas on their own
+  lines (`$$ … $$`) and web addresses are skipped, and the voice says so in a word or two: "code, 3
+  lines", "table, 4 rows", "link". It also says the numbers of a list, and "done" or "to do" for a
+  checkbox. To skip in silence, open **Advanced** in the gear menu and pick **Silent** under Skipped.
 - **Microphone.** Sending a message stops the reading. A program that starts using your microphone,
   for dictation or a call, pauses it, and play goes on from the same sentence. An answer that
   finishes during that time is not read automatically, but its loudspeaker button still works. Some

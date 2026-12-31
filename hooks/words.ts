@@ -52,6 +52,8 @@ export type Words = {
   per: string
   /** What is said for the parts of a reply that are drawn and not read. */
   cues: Cues
+  /** What is said for a key or a password, which is not read; and where it is, after "your key is". */
+  secrets: Readonly<Record<'key' | 'password' | 'shown', string>>
   isPlural: (count: string) => boolean
   /** Whether "the 1990s" is written, so a round number before an s is a decade, not seconds. */
   hasDecades: boolean
@@ -143,6 +145,7 @@ const ENGLISH: Words = {
   of: '',
   per: 'per',
   cues: { code: 'Code', table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
+  secrets: { key: 'a key', password: 'a password', shown: 'on screen' },
   isPlural: count => count !== '1',
   hasDecades: true,
   short: [
@@ -203,6 +206,7 @@ const FRENCH: Words = {
   of: 'de',
   per: 'par',
   cues: { code: 'Code', table: 'Tableau', row: ['ligne', 'lignes'], formula: 'Formule', link: 'lien', image: 'image', done: 'Fait', todo: 'À faire' },
+  secrets: { key: 'une clé', password: 'un mot de passe', shown: "à l'écran" },
   isPlural: count => amountOf(count) >= 2,
   hasDecades: false,
   short: [
@@ -253,6 +257,7 @@ const SPANISH: Words = {
   of: 'de',
   per: 'por',
   cues: { code: 'Código', table: 'Tabla', row: ['fila', 'filas'], formula: 'Fórmula', link: 'enlace', image: 'imagen', done: 'Hecho', todo: 'Pendiente' },
+  secrets: { key: 'una clave', password: 'una contraseña', shown: 'visible en pantalla' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -300,6 +305,7 @@ const ITALIAN: Words = {
   of: 'di',
   per: 'al',
   cues: { code: 'Codice', table: 'Tabella', row: ['riga', 'righe'], formula: 'Formula', link: 'link', image: 'immagine', done: 'Fatto', todo: 'Da fare' },
+  secrets: { key: 'una chiave', password: 'una password', shown: 'sullo schermo' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -350,6 +356,7 @@ const PORTUGUESE: Words = {
   of: 'de',
   per: 'por',
   cues: { code: 'Código', table: 'Tabela', row: ['linha', 'linhas'], formula: 'Fórmula', link: 'link', image: 'imagem', done: 'Feito', todo: 'A fazer' },
+  secrets: { key: 'uma chave', password: 'uma senha', shown: 'visível na tela' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -418,6 +425,7 @@ const GERMAN: Words = {
   of: '',
   per: 'pro',
   cues: { code: 'Code', table: 'Tabelle', row: ['Zeile', 'Zeilen'], formula: 'Formel', link: 'Link', image: 'Bild', done: 'Erledigt', todo: 'Offen' },
+  secrets: { key: 'ein Token', password: 'ein Passwort', shown: 'auf dem Bildschirm' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [
@@ -472,6 +480,7 @@ const DUTCH: Words = {
   of: '',
   per: 'per',
   cues: { code: 'Code', table: 'Tabel', row: ['rij', 'rijen'], formula: 'Formule', link: 'link', image: 'afbeelding', done: 'Klaar', todo: 'Te doen' },
+  secrets: { key: 'een sleutel', password: 'een wachtwoord', shown: 'op het scherm' },
   isPlural: count => count !== '1',
   hasDecades: false,
   short: [

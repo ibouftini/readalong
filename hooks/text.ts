@@ -9,7 +9,7 @@
 
 import { clausesIn, isSpoken, labelIn, labelledIn, languageOf, LONE_GREEK, QUOTED, spokenIn, UNREAD } from './language'
 import type { Spoken } from './language'
-import { hold, isFileLike, nameGreek, say, sayable, sayCode, twinsOf } from './speech'
+import { hold, isFileLike, markSecrets, nameGreek, say, sayable, sayCode, twinsOf } from './speech'
 import type { Twins } from './speech'
 import { MONTH_AFTER_DAY, WORDS } from './words'
 
@@ -555,6 +555,10 @@ function partsOf(block: Block, text: string, start: number, end: number, proseOf
  */
 function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boolean, told?: Told): Sentence[] {
   const text = block.runs.map(r => r.text).join('')
+  // What is said is taken from the runs with their secrets marked; one may lie across two.
+  const marked = markSecrets(text)
+  let at = 0
+  const runs = block.runs.map(run => ({ ...run, text: marked.slice(at, (at += run.text.length)) }))
   /** A silent run as it is said: an address as "link", an image as its description, where skips are said. */
   const silent = (run: Run, language: Spoken, isSaid: boolean) => {
     if (!isSaid) return ' '
@@ -581,7 +585,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
     if (told === undefined) {
       const said = cued(start, end, isSaid =>
         say(
-          readOf(block.runs, start, end)
+          readOf(runs, start, end)
             .map(([run, part]) => (run.isSilent ? silent(run, 'en', isSaid) : run.style.isCode ? sayCode(part) : nameGreek(part)))
             .join(''),
           'en',
@@ -606,7 +610,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
       const said = cued(from, to, isSaid => {
         const held: string[] = []
         const read = (a: number, b: number) =>
-          readOf(block.runs, a, b)
+          readOf(runs, a, b)
             .map(([run, part]) => {
               if (run.isSilent) return silent(run, language, isSaid)
               const read = legible(part)
@@ -621,7 +625,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
           ...between(from, to, english).map(([a, b]): [number, string] => [a, read(a, b)]),
           ...english.map(([a, b]): [number, string] => [
             a,
-            hold(held, sayable(readOf(block.runs, a, b).map(([run, part]) => (run.style.isCode ? sayCode(part) : legible(part))).join(''), 'en', twins)),
+            hold(held, sayable(readOf(runs, a, b).map(([run, part]) => (run.style.isCode ? sayCode(part) : legible(part))).join(''), 'en', twins)),
           ]),
         ]
           .sort((x, y) => x[0] - y[0])

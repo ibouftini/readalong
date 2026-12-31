@@ -305,6 +305,8 @@ class Voice:
         # said that it listens (heed_dictation).
         self.held_until = 0.0
         self.is_dictating = False
+        # Whether this Mac announces StoppedListening: some never do.
+        self.has_stopped = False
         self.seen = 0.0
         self.asking: dict[str, int] = {}
         self.broken: dict[str, float] = {}
@@ -435,8 +437,10 @@ class Voice:
                 self.is_dictating = False
             elif said == 'StartedListening':
                 self.is_dictating = True
-            # DidExitDictationMode is also announced as dictation starts, before it listens.
-            elif said == 'StoppedListening' or (said == 'DidExitDictationMode' and self.is_dictating):
+            # DidExitDictationMode is also announced as dictation starts, before it listens, and up to
+            # 12 s after it ends, maybe into the next one. It counts only where StoppedListening is not heard.
+            elif said == 'StoppedListening' or (said == 'DidExitDictationMode' and self.is_dictating and not self.has_stopped):
+                self.has_stopped = self.has_stopped or said == 'StoppedListening'
                 self.held_until = 0.0
                 self.is_dictating = False
         if said == 'WillStartListening':
