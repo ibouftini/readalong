@@ -17,3 +17,14 @@ Before anything new is merged, answer in the pull request:
    program's error text.
 
 Tests check part of this: `tests/problems.test.tsx` and `server/test_problems.py`.
+
+## Sign your commits
+
+Please end each commit message with a line like this one, with your own name and email:
+
+    Signed-off-by: Your Name <you@example.com>
+
+`git commit -s` adds it for you. The line says that you wrote the change, or that you have the right
+to give it under this project's licence, Apache-2.0. The full text is the
+[Developer Certificate of Origin](https://developercertificate.org/). The line is public, like the
+rest of the commit. I may also release your contribution under other licences.

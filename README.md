@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  Windows · macOS · Linux &nbsp;|&nbsp; MIT
+  Windows · macOS · Linux &nbsp;|&nbsp; Apache-2.0
   <br>
   <a href="#install">Install</a> · <a href="#how-to-use-it">How to use it</a> · <a href="#languages">Languages</a> · <a href="#settings">Settings</a> · <a href="#what-runs-on-your-computer">What runs on your computer</a> · <a href="#if-something-goes-wrong">Help</a>
 </p>
@@ -461,9 +461,6 @@ it says them aloud, and Claude Code shows the details.
 
 These plans may change. If one of them matters to you, open an issue.
 
-- **Other coding tools.** I would like to make versions for [Codex](https://github.com/openai/codex),
-  [Antigravity](https://antigravity.google) and [OpenCode](https://opencode.ai) that share the same
-  voice.
 - **Chinese and Japanese.** Kokoro has voices for both, but they need extra packages. These
   languages don't put spaces between words, so sentences also have to be split differently.
 - **Feedback from native speakers.** Each language was checked against its pronunciation rules, but
@@ -487,10 +484,18 @@ and removes it again.
 
 ## Credits and licence
 
-MIT. readalong is not made by or affiliated with Anthropic.
+readalong is under the [Apache License 2.0](LICENSE). It covers the code, not the name or the logo.
+If you publish your own version, please give it another name. Versions up to 0.3.1 came out under
+the MIT licence, which is kept in `licenses/readalong-mit.txt`.
+
+readalong is not made by or affiliated with Anthropic.
 
 - Voice: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache-2.0), run with
   [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (MIT). See `licenses/kokoro.txt`.
+- Pronunciation: [phonemizer](https://github.com/bootphon/phonemizer) and
+  [espeak-ng](https://github.com/espeak-ng/espeak-ng) (both GPL v3 or later). espeak-ng comes inside
+  [espeakng-loader](https://github.com/thewh1teagle/espeakng-loader) (MIT). All three are downloaded
+  when you install the voice. They are not part of this repository.
 - Chimes: Rise is `up` from [decent_notification_sounds](https://github.com/stwime/decent_notification_sounds)
   (CC0). Ripple and Chord are Tethys and Ceres from the
   [Android Open Source Project](https://source.android.com) (Apache-2.0). See `licenses/chimes.txt`.

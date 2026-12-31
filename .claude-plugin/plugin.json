@@ -5,7 +5,7 @@
   "author": {
     "name": "Imade Bouftini"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "engines": {
     "claude-code": ">=2.1.337"
   },
