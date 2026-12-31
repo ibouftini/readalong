@@ -12,7 +12,7 @@ import { shortcut } from './keys'
 import { openPanel, refreshService } from './panel'
 import { pick, settingsNow } from './picks'
 import type { Now } from './picks'
-import { isReading, nudgeSpeed, placeOf, start, step, stop, toggle } from './reader'
+import { isReading, noteMoves, nudgeSpeed, placeOf, start, step, stop, toggle, wordNow } from './reader'
 import { hasOwnServer } from './service'
 import { advancedSection, clickArea, CONTROL_WIDTH, framePad, LIFT, litBy, picksFor, ROW_GAP, settingsGroups, settingsRows } from './settings'
 import { drawSetup } from './setup'
@@ -20,7 +20,7 @@ import { speedLabel } from './state'
 import type { Settings } from './state'
 import { markOf, parse, piecesOf, piecesTo, splitNested, terminalMarker, wordsOf } from './text'
 import type { Block, Piece, Reading, Run, Sentence } from './text'
-import { breaksOf, isGapBefore, linesOfReply, roomOf, TEXT_LINES, textOf, WINDOW_LINES, windowOf } from './window'
+import { breaksOf, isGapBefore, isTallerThanWindow, linesOfReply, movesOf, roomOf, TEXT_LINES, textOf, WINDOW_LINES, windowOf } from './window'
 import type { Notice, Player } from '../types'
 
 type $ = EngineInterface
@@ -144,7 +144,8 @@ export async function drawReply($: $, s: Settings, e: ReplyEvent, drawn: RenderE
   )
 }
 
-const widthOf = (e: ReplyEvent) => e.viewport?.columns ?? 80
+/** The cells a reply has across. The editor gives those of its whole panel; a reply there has 60 to 70 pixels less. */
+const widthOf = (e: ReplyEvent) => (e.viewport?.columns ?? 80) - (e.surface === 'vscode' ? 6 : 0)
 
 /**
  * A little air under the controls and the boxes in the editor, whose clear areas have no margin of
@@ -295,8 +296,15 @@ function drawPlace(ui: UI, e: ReplyEvent, now: Now, reading: Reading, playing: N
   const block = sentence === undefined ? undefined : reading.blocks[sentence.block]
   if (sentence === undefined || block === undefined) return null
   const place = { reading, sentence, block, lit: litSpan(now, playing, block, sentence) }
-  const pen = penOf(ui, e.surface === 'terminal', now)
-  const view = isLong && now.view === 'window' ? windowOf(reading, sentence.block, place.lit[0], widthOf(e), e.surface === 'terminal') : ({ kind: 'whole' } as const)
+  const isTerminal = e.surface === 'terminal'
+  const pen = penOf(ui, isTerminal, now)
+  const isWindowed = isLong && now.view === 'window'
+  // A sentence taller than the window is followed as it is said, word by word or not.
+  const isTall = isWindowed && isTallerThanWindow(reading, sentence.block, place.lit, widthOf(e), isTerminal)
+  const starts = isTall ? wordsOf(block, sentence).map(([from]) => from) : []
+  noteMoves(playing.id, playing.index, movesOf(reading, sentence.block, place.lit, starts, widthOf(e), isTerminal))
+  const said = starts[Math.min(wordNow(playing.id, playing.index) ?? playing.word ?? playing.guess ?? 0, starts.length - 1)]
+  const view = isWindowed ? windowOf(reading, sentence.block, place.lit, widthOf(e), isTerminal, said) : ({ kind: 'whole' } as const)
   return view.kind === 'window' ? drawWindow(ui, e, place, pen, view) : drawWhole(ui, e, place, pen)
 }
 
@@ -325,10 +333,31 @@ function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
   // What has been read and what is being read stand out; the text after it, not read yet, is dim
   // unless the setting says plain.
   const ahead = now.unread === 'dim' ? { dimColor: true } : {}
-  /** A block's pieces as drawn: styled, the lit one marked, and those not read yet dim where `isAhead` says. */
+  /**
+   * What a block that Markdown draws, by its source, wears while it is ahead: a code block nothing.
+   * Its colours, made fainter, are hard to read, and it is never read aloud.
+   */
+  const aheadDrawn = (source: string) => (/^\s*(`{3,}|~{3,})/.test(source) ? {} : ahead)
+  /**
+   * A block's pieces as drawn: styled, the lit one marked, and those not read yet dim where `isAhead`
+   * says, but for code: a file's name has a colour of its own, too faint to read once dimmed.
+   */
   const drawPieces = (pieces: readonly Piece[], isAhead: (piece: Piece) => boolean) =>
     pieces.map(piece => {
-      const props = { ...styleOf(piece), ...(piece.isLit ? lit : {}), ...(isAhead(piece) ? ahead : {}) }
+      const own = styleOf(piece)
+      if (piece.isLit && now.highlight === 'underline') {
+        // The line is drawn in the outer text's colour, and the words in their own. A link's own
+        // line, in its colour, would lie over this one.
+        const { underline: _, ...words } = own
+        return (
+          <Text {...lit}>
+            <Text color="text" {...words}>
+              {piece.text}
+            </Text>
+          </Text>
+        )
+      }
+      const props = { ...own, ...(piece.isLit ? lit : {}), ...(isAhead(piece) && !piece.style.isCode ? ahead : {}) }
       return Object.keys(props).length === 0 ? piece.text : <Text {...props}>{piece.text}</Text>
     })
   /**
@@ -348,7 +377,7 @@ function penOf({ Box, Text }: UI, isTerminal: boolean, now: Now) {
       </Box>
     )
   }
-  return { ahead, drawPieces, row }
+  return { ahead, aheadDrawn, drawPieces, row }
 }
 
 /**
@@ -359,7 +388,7 @@ function drawWindow(
   { Box, Text, Markdown }: UI,
   e: ReplyEvent,
   { reading, sentence, block, lit }: Place,
-  { ahead, drawPieces, row }: Pen,
+  { aheadDrawn, drawPieces, row }: Pen,
   view: Extract<ReturnType<typeof windowOf>, { kind: 'window' }>,
 ): RenderElement {
   const isTerminal = e.surface === 'terminal'
@@ -384,7 +413,7 @@ function drawWindow(
       const source = reading.lines.slice(b.from, b.to).join('\n')
       shown.push(
         <Box flexDirection="column" flexShrink={0} marginTop={marginTop} {...(lines === null ? {} : { height: lines, overflow: 'hidden' as const })}>
-          <Markdown text={source} {...(i > sentence.block ? ahead : {})} />
+          <Markdown text={source} {...(i > sentence.block ? aheadDrawn(source) : {})} />
         </Box>,
       )
     }

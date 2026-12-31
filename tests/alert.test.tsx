@@ -325,21 +325,21 @@ test('with the microphone ignored, it is said all the same', { ...SLOW, options:
   expect(v.log().length).toBe(1)
 })
 
-test('off, with auto-read off, the chime rings as the prompt opens, and once only', SLOW, async ($, on) => {
+test('off, with auto-read off, the chime rings as the prompt opens, and once only', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await prompt($)
   await clock.advance(SETTLE)
-  expect(v.log()).toEqual(['rise'])
+  expect(v.log()).toEqual(['ripple'])
   await clock.advance(3 * AGAIN)
-  expect(v.log()).toEqual(['rise'])
+  expect(v.log()).toEqual(['ripple'])
   await $.session.state(BUSY)
   await prompt($, asking('Which one?'), QUESTION)
   await clock.advance(SETTLE + 2000)
-  expect([v.log(), v.heard, v.toasts]).toEqual([['rise', 'rise'], null, []])
+  expect([v.log(), v.heard, v.toasts]).toEqual([['ripple', 'ripple'], null, []])
 })
 
-test('no chime for a prompt answered at once, nor for a dialog the person opened', SLOW, async ($, on) => {
+test('no chime for a prompt answered at once, nor for a dialog the person opened', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await prompt($)
@@ -351,7 +351,7 @@ test('no chime for a prompt answered at once, nor for a dialog the person opened
   expect([v.log(), v.routes]).toEqual([[], []])
 })
 
-test('while a microphone records the chime waits, and rings once it is over if the prompt still waits', SLOW, async ($, on) => {
+test('while a microphone records the chime waits, and rings once it is over if the prompt still waits', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   v.isMicOn = true
@@ -360,7 +360,7 @@ test('while a microphone records the chime waits, and rings once it is over if t
   expect(v.log()).toEqual([])
   v.isMicOn = false
   await clock.advance(7000)
-  expect(v.log()).toEqual(['rise'])
+  expect(v.log()).toEqual(['ripple'])
   v.isMicOn = true
   await $.session.state(BUSY)
   await prompt($)
@@ -368,7 +368,7 @@ test('while a microphone records the chime waits, and rings once it is over if t
   await $.session.state(BUSY)
   v.isMicOn = false
   await clock.advance(AGAIN)
-  expect(v.log()).toEqual(['rise'])
+  expect(v.log()).toEqual(['ripple'])
 })
 
 test('with auto-read on and the alert off, a prompt makes no sound', { ...SLOW, options: { autoRead: true } }, async ($, on) => {

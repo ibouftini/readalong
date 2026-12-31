@@ -130,14 +130,16 @@ export type Settings = {
   highlight: Highlight
   highlightColor: string
   follow: Follow
-  unread: Unread
+  /** `auto`, or its former default, where none was chosen in `/config`: as for the chime below. */
+  unread: Unread | 'auto'
   player: (typeof PLAYERS)[number]
   autoRead: boolean
   /** Whether auto-read also reads what Claude writes in the middle of its work, between tool calls. */
   readUpdates: boolean
   /** Whether a permission prompt or a question that opens is said aloud (alert.ts). */
   alert: boolean
-  chime: Chime
+  /** `auto`, or the default up to 0.3.1, where none was chosen in `/config`: picks.ts says what it then is. */
+  chime: Chime | 'auto'
   /** Whether the chime was on in `/config` up to 0.2.3, when it was one sound, on or off (`formerChime` in picks.ts). */
   wasChimeOn: boolean
   /** Whether a program starting to record from a microphone pauses the reading. */
@@ -184,12 +186,12 @@ export function settingsFrom(options: PluginOptions): Settings {
     highlight: pick('highlight', HIGHLIGHTS, 'marker'),
     highlightColor: colorFrom(text('highlightColor', 'yellow').toLowerCase(), text('customColor', '')),
     follow: pick('follow', FOLLOWS, 'sentence'),
-    unread: pick('unread', UNREADS, 'dim'),
+    unread: pick('unread', ['auto', ...UNREADS], 'auto'),
     player: pick('player', PLAYERS, 'auto'),
     autoRead: bool('autoRead', false),
     readUpdates: bool('readUpdates', false),
     alert: bool('alert', false),
-    chime: pick('chimeSound', CHIMES, 'rise'),
+    chime: pick('chimeSound', ['auto', ...CHIMES], 'auto'),
     wasChimeOn: bool('chime', true),
     micPause: bool('micPause', true),
     cues: bool('cues', true),

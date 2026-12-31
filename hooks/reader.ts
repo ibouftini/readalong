@@ -47,8 +47,8 @@ const SPIN_MS = 120
 /** How long one wait for a sound to end is held by the service, in seconds. */
 const WAIT_S = 15
 
-/** A sentence's audio, kept by the service, with when each of its spoken words starts, in ms; none from a server that does not say. */
-type Clip = { clip: string; words: number[] } | { error: string; problem?: Problem } | { isCancelled: true }
+/** A sentence's audio, kept by the service, with when each of its spoken words starts, in ms: as the server times them, or, from one that does not, `guessed`. */
+type Clip = { clip: string; words: number[]; isTimed: boolean } | { error: string; problem?: Problem } | { isCancelled: true }
 
 /** A sentence to read: what is said, the language it is said in, and which of its words are English all the same. */
 export type Line = { speech: string; language: Spoken; english: ReadonlyArray<readonly [number, number]> }
@@ -68,8 +68,10 @@ type Run = {
   speech: readonly Line[]
   index: number
   phase: Phase
-  /** The word of the sentence being said, by its index among the spoken words; null while none is timed. */
+  /** The word of the sentence being said, by its index among the spoken words; null while none is. */
   word: number | null
+  /** Whether that word is a guess, the server timing none. */
+  isGuess: boolean
   /** Whether the server has timed the words of a sentence of this reading. */
   isTimed: boolean
   speed: number
@@ -193,6 +195,7 @@ export async function start(
     phase: 'loading',
     word: null,
     isTimed: false,
+    isGuess: false,
     speed,
     voice,
     token: 0,
@@ -504,8 +507,9 @@ async function loop($: $, r: Run) {
       if (!r.isClaimed && !(await claim($, r))) return
       if (token !== r.token || r.isClosed) continue
       r.phase = 'playing'
-      r.word = got.words.length > 0 ? 0 : null
-      if (got.words.length > 0) r.isTimed = true
+      r.word = 0
+      r.isGuess = !got.isTimed
+      if (got.isTimed) r.isTimed = true
       else await sayUntimed($, r)
       await publish($, r)
       const started = await call($, '/v1/play', { clip: got.clip, owner: r.owner, player: r.s.player })
@@ -702,7 +706,8 @@ async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
   const made = await makeClip($, r.s, r.speech[job.index], job.speed, job.voice, r.owner)
   if (made.ok) {
     const words = Array.isArray(made.data.words) ? made.data.words.filter((ms): ms is number => typeof ms === 'number' && ms >= 0) : []
-    return { clip: String(made.data.clip ?? ''), words }
+    if (words.length > 0) return { clip: String(made.data.clip ?? ''), words, isTimed: true }
+    return { clip: String(made.data.clip ?? ''), words: guessed(r.speech[job.index]?.speech ?? '', Number(made.data.ms)), isTimed: false }
   }
   if (made.code === 'no-model') {
     return { error: 'the voice model is not installed', problem: { code: 'no-model', error: 'the voice model is not installed' } }
@@ -711,6 +716,12 @@ async function synthesize($: $, r: Run, job: Job): Promise<Clip> {
     return { error: `${made.error}; start it, or set a start command in readalong's settings` }
   }
   return { error: made.error }
+}
+
+/** When each word of `speech` starts, in ms, in a sound of `ms` that no one timed: each as far into it as into the text. */
+function guessed(speech: string, ms: number): number[] {
+  if (!(ms > 0)) return []
+  return [...speech.matchAll(/\S+/g)].map(word => (ms * word.index) / speech.length)
 }
 
 /** With the highlight following words and a server that times none, says so once: the sentence is lit instead. */
@@ -723,11 +734,31 @@ async function sayUntimed($: $, r: Run) {
   $.ui.toast(`Highlighting by sentence: ${why}`)
 }
 
-/** Moves the reader's place to word `word`, unless it has moved on; redrawn only when following words. */
+/**
+ * The sentence last drawn that is taller than the window, and its words that move the window when
+ * they are said; null while the one read shows whole.
+ */
+let tall: { id: string; index: number; moves: ReadonlySet<number> } | null = null
+
+/** Notes, as the sentence being read is drawn, the words of it that move the window; none for one that shows whole. */
+export function noteMoves(id: string, index: number, moves: readonly number[]) {
+  tall = moves.length === 0 ? null : { id, index, moves: new Set(moves) }
+}
+
+/**
+ * The word being said now of sentence `index` of a reply; null once the reading has left it. The
+ * place published may be behind it: only the words that moved the window, at the width it had, are.
+ */
+export function wordNow(id: string, index: number): number | null {
+  return run !== null && run.id === id && run.index === index ? run.word : null
+}
+
+/** Moves the reader's place to word `word`, unless it has moved on; redrawn only when following words, or where the window moves with it. */
 async function reach($: $, r: Run, token: number, word: number) {
   if (token !== r.token || r.isClosed) return
   r.word = word
-  if ((await settingsNow($, r.s)).follow === 'word') await publish($, r)
+  const isMove = tall !== null && tall.id === r.id && tall.index === r.index && tall.moves.has(word)
+  if (isMove || (!r.isGuess && (await settingsNow($, r.s)).follow === 'word')) await publish($, r)
 }
 
 /** Plays a chime over whatever is heard, as an answer that gave way does; it takes no one's turn. */
@@ -833,7 +864,7 @@ async function close($: $, r: Run) {
 async function publish($: $, r: Run) {
   spin($, r)
   if (run !== r || r.isClosed) return
-  const now = { id: r.id, mark: r.mark, index: r.index, count: r.speech.length, phase: r.phase, word: r.word, isTimed: r.isTimed }
+  const now = { id: r.id, mark: r.mark, index: r.index, count: r.speech.length, phase: r.phase, word: r.isGuess ? null : r.word, guess: r.isGuess ? r.word : null, isTimed: r.isTimed }
   await update($, player, () => now)
 }
 

@@ -2,12 +2,12 @@
   <img src="assets/banner.png" alt="readalong" width="800">
 </p>
 
-<h3 align="center">Listen to Claude Code's replies while you read them.</h3>
+<h3 align="center">Long replies, easy to follow.</h3>
 
 <p align="center">
-  Press the loudspeaker above a reply to hear it. The sentence being read is highlighted, so you can
-  follow along in the text. Everything runs on your computer, so nothing is sent online and no Claude
-  tokens are used.
+  A free Claude Code plugin that reads replies aloud and lights up each sentence, so you keep your
+  place. Press the loudspeaker above a reply to hear it. The voice runs on your computer: nothing is
+  sent online, and no Claude tokens are used.
 </p>
 
 <p align="center">
@@ -147,9 +147,9 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 
 ## How to use it
 
-- **Follow along.** The sentence being read is highlighted, and the text not read yet is dim. To
-  light up each word as it is spoken, pick **Word** under Follow in the gear menu. To turn the
-  dimming off, pick **Plain** under Unread.
+- **Follow along.** The sentence being read is highlighted, so you can look away for a moment and
+  find your place again. To light up each word as it is spoken, pick **Word** under Follow in the
+  gear menu. To make the text not read yet fainter, pick **Dim** under Unread.
 - **Player.** Above the reply, you can go to the previous or next sentence, pause, stop, and set the
   speed from 0.5x to 2x. After a pause or a change of speed, the current sentence is read again from
   its start.
@@ -169,12 +169,12 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   answer is ready, the update ends with its current sentence. Stop silences the updates until the
   answer.
 - **Chime.** Pick **Rise** (two quick notes going up), **Ripple** (a short run of notes), **Chord**
-  (one low chord) or **Off**. You hear each one as you pick it. It is Rise until you change it.
-- **Chime without auto-read.** The chime and auto-read are two separate switches. With auto-read off,
-  the chime plays alone when an answer is ready, and when a permission prompt or a question is waiting
-  for you. So if you work in several sessions at once, you hear that one of them needs you. The chime
-  is the same for every session: it does not say which one. If **Alert** is on, the voice tells you
-  about prompts instead.
+  (one low chord) or **Off**. You hear each one as you pick it. Until you pick one, it is Rise with
+  auto-read on, and off with auto-read off.
+- **Chime without auto-read.** With auto-read off, pick a chime to hear it alone when an answer is
+  ready, and when a permission prompt or a question is waiting for you. So if you work in several
+  sessions at once, you hear that one of them needs you. The chime is the same for every session: it
+  does not say which one. If **Alert** is on, the voice tells you about prompts instead.
 - **Alert.** To be called when Claude is waiting for you, open **Advanced** in the gear menu and turn
   **Alert** on. When a permission prompt or a question opens, the voice says so within a few seconds:
   "Claude is waiting for your OK to run git." It stops as soon as you answer. If you don't, it calls
@@ -188,7 +188,10 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   the English voices of Kokoro, the voice model readalong uses. Pick one and it says its name. During
   a reading, the current sentence is read again in the new voice instead.
 - **Highlight.** The gear menu sets a marker or an underline, in one of six colours. For
-  a colour of your own, open **Advanced** and type its code, such as `#FFB3C7`.
+  a colour of your own, open **Advanced** and type its code, such as `#FFB3C7`. In VS Code, an
+  underline is in that colour and the words keep theirs. The desktop app should do the same, but this
+  has not been checked. In a terminal, the line has the colour of the words. With the highlight off,
+  the text not read yet is dim, so you still see the place, unless you picked **Plain** under Unread.
 - **What is read.** File paths, line numbers, dates, prices, units and simple maths are read as words.
   Links are read by their text. Code blocks, tables, formulas on their own lines (`$$ … $$`) and
   web addresses are skipped, and the voice says so in a word or two: "code, 3 lines", "table, 4
@@ -239,12 +242,32 @@ The `/readalong` panel during a reading:
 
 <img src="assets/terminal-panel.png" alt="The /readalong panel while a reply is read: its controls and the sentence being read, then the speed, auto-read, chime, voice, highlight, follow, unread and colour settings, and the voice's status" width="760">
 
+### If your eyes are tired or weak
+
+readalong is a plugin made for long replies, when you are tired or lose your place. A few settings
+make a reply easier to follow:
+
+- **Make the text bigger.** In VS Code's own settings, raise **Chat: Font Size**. The reply grows with
+  it, but the icons of readalong's buttons keep their size. A long sentence still shows to its end in
+  a narrow panel. In a terminal, use the terminal's own zoom, often `Ctrl` and `+`, or `Cmd` and `+`
+  on macOS.
+- **Keep all the text at full contrast.** Keep Unread on **Plain**. **Dim** makes the text not read
+  yet fainter.
+- **Pick a colour you see well.** On a light theme, a yellow underline is hard to see: pick **Blue** or
+  **Red**, or pick **Marker** under Highlight.
+- **Follow each word.** Pick **Word** under Follow, and the mark moves with the voice. The speed goes
+  down to 0.5x if you want more time.
+- **For very large text**, use your system's own magnifier with readalong: Magnifier on Windows, or
+  Zoom and Hover Text on macOS.
+
 ### With a screen reader
 
-In VS Code and the desktop app, every button has a name, such as "Read aloud" or "Next sentence". In
-a terminal, use `Ctrl+Space` and `/readalong`, which need no mouse. To hear only one voice at a
-time, pause your screen reader before you start a reading. This has not been tested yet by people who
-use a screen reader. If something gets in your way, please open an issue.
+In VS Code and the desktop app, every button has a name, such as "Read aloud" or "Next sentence".
+The settings say which choice is selected. In VS Code, that word comes just before the button, so
+you may miss it if you tab straight there. In a terminal, use `Ctrl+Space` and `/readalong`, which
+need no mouse. To hear only one voice at a time, leave auto-read off, and pause your screen reader
+before you start a reading. This has not been tested yet by people who use a screen reader. If
+something gets in your way, please open an issue.
 
 ## Languages
 
@@ -300,18 +323,22 @@ for your next sessions. In a terminal, all the settings are also in `/config`. I
 pick **Manage plugins**, then **Configure options** on readalong's row. If you change a setting there
 after picking it in the menu, the `/config` value is the one used.
 
+To choose Rise or Dim, use the gear menu or `/readalong`. In `/config`, `rise` and `dim` count as
+`auto`. They were the defaults up to version 0.3.1, and VS Code stored them there when you changed
+any other setting, so readalong cannot tell if you chose them.
+
 | Setting | Default | What it does |
 |---|---|---|
 | `speed` | `1` | Starting speed, from 0.5 to 2 |
 | `highlight` | `marker` | `marker` behind the sentence, `underline`, or `off` |
 | `follow` | `sentence` | Highlight the whole `sentence`, or each `word` as it is spoken |
-| `unread` | `dim` | While a reply is read, draw the text not read yet `dim`, or leave it `plain` |
+| `unread` | `auto` | While a reply is read, leave the text not read yet `plain`, or draw it `dim`. `auto` is `plain`, and `dim` with `highlight` on `off` |
 | `highlightColor` | `yellow` | `yellow`, `orange`, `red`, `green`, `teal`, `blue`, or `custom` |
 | `customColor` | | With `custom`: a hex code, `#RRGGBB` or `#RGB`, such as `#FFB3C7` |
 | `autoRead` | `false` | Read each answer when Claude finishes it |
 | `readUpdates` | `false` | With `autoRead`, also read what Claude writes between two steps while it works |
 | `alert` | `false` | Say aloud that Claude is waiting, when a permission prompt or a question opens |
-| `chimeSound` | `rise` | The chime: `rise`, `ripple`, `chord`, or `off`. With `autoRead`, it plays before each answer, or alone for an answer that is ready while another is being read. Without, it plays alone when an answer is ready or Claude is waiting for you |
+| `chimeSound` | `auto` | The chime: `rise`, `ripple`, `chord`, or `off`. `auto` is `rise` with `autoRead`, and `off` without. With `autoRead`, the chime plays before each answer, or alone for an answer that is ready while another is being read. Without, one you choose plays alone when an answer is ready or Claude is waiting for you |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |

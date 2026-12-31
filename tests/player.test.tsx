@@ -25,7 +25,7 @@ const VOICE = `${HOME}/.claude/plugins/data/readalong-readalong`
 const PYTHON = `${VOICE}/server/.venv/bin/python`
 
 /** Whether a Markdown is a clear area to click over an icon or a colour, not part of the reply. */
-const isClickArea = (found: { props: Record<string, unknown> }) => /^# \[\u00a0+[^\]]*\]\(file:\S+\)$/.test(String(found.props.text))
+const isClickArea = (found: { props: Record<string, unknown> }) => /^\[\\\n[^\]]*\u00a0+\]\(file:\S+\)$/.test(String(found.props.text))
 
 /** Presses a control as a click does: a button, or the link of a clear area laid over an icon or a colour. */
 async function press(ui: Pressable, key: string): Promise<void> {
@@ -1049,7 +1049,7 @@ test('the gear opens and closes the settings menu, under its own reply only', SL
   // The choice in force is labelled in Claude's orange.
   const off = await ui.findAll({ type: 'Text', text: 'Off' })
   expect(off.some(label => label.props.color === 'claude')).toBe(true)
-  expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
+  expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
   expect(await chosen(ui, 'highlight', ['Marker', 'Underline', 'Off'])).toBe('Marker')
   expect(await chosenSwatch(ui, SWATCHES)).toBe('Yellow')
   expect(await chosen(ui, 'follow', ['Sentence', 'Word'])).toBe('Sentence')
@@ -1212,11 +1212,17 @@ async function markdownDim(ui: Drawing): Promise<boolean[]> {
   return (await ui.findAll({ type: 'Markdown' })).filter(found => !isClickArea(found)).map(found => found.props.dimColor === true)
 }
 
-test('while a reply is read, the text not read yet is dim, and what is read stands out', SLOW, async ($, on) => {
+/** Picks Dim under Unread in the gear menu, and closes it. */
+async function pickDim(ui: Pressable): Promise<void> {
+  for (const key of ['settings', 'unread:Dim', 'settings']) await press(ui, key)
+}
+
+test('with Unread on Dim, the text not read yet is dim while a reply is read, and what is read stands out', SLOW, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await pickDim(ui)
   await press(ui, 'read')
   // The first sentence is lit, the rest of its paragraph and every block after it dim.
   expect(await litColour(ui, S1)).toBe(YELLOW)
@@ -1254,6 +1260,7 @@ test('the terminal dims the text not read yet too', SLOW, async ($, on) => {
   mock.store(on)
   fakeMachine(on, clock)
   const ui = await $.ui.mount({ ...reply(), surface: 'terminal' })
+  await pickDim(ui)
   await press(ui, 'read')
   expect(await litColour(ui, S1)).toBe(YELLOW)
   expect(await isDimText(ui, ` ${S2}`)).toBe(true)
@@ -1268,6 +1275,7 @@ test('with Unread set to Plain in the menu, nothing is dim, at once and in a lat
   fakeMachine(on, clock)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await pickDim(ui)
   await press(ui, 'read')
   await press(ui, 'settings')
   expect(await chosen(ui, 'unread', ['Dim', 'Plain'])).toBe('Dim')
@@ -1283,13 +1291,13 @@ test('with Unread set to Plain in the menu, nothing is dim, at once and in a lat
   await ui.unmount()
 })
 
-test('unread plain from /config leaves the reply undimmed', { ...SLOW, options: { unread: 'plain' } }, async ($, on) => {
+test('unread plain from /config leaves the reply undimmed, with the highlight off too', { ...SLOW, options: { unread: 'plain', highlight: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   fakeMachine(on, clock)
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
   await press(ui, 'read')
-  expect(await litColour(ui, S1)).toBe(YELLOW)
+  expect(await litColour(ui, S1)).toBeUndefined()
   expect(await isDimAnywhere(ui, S2)).toBe(false)
   expect(await markdownDim(ui)).toEqual([false])
   await press(ui, 'stop')
@@ -1301,6 +1309,7 @@ test('following words, the words after the one being said are dim, and those sai
   mock.store(on)
   fakeMachine(on, clock, { wordMs: 300 })
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await pickDim(ui)
   await press(ui, 'settings')
   await press(ui, 'follow:Word')
   await press(ui, 'read')
@@ -1425,13 +1434,13 @@ test('the colour picked applies to the underline too', SLOW, async ($, on) => {
   await press(ui, 'settings')
   await press(ui, 'highlight:Underline')
   await press(ui, 'color:Blue')
-  const lit = await styleOfText(ui, S1)
-  expect(lit?.underline).toBe(true)
+  const line = async () => (await ui.findAll({ type: 'Text', text: S1 })).filter(found => found.props.underline === true).map(found => found.props)
+  const [lit] = await line()
   expect(lit?.color).toBe('#277DA1')
   expect(lit?.backgroundColor).toBeUndefined()
 
   await press(ui, 'color:Orange')
-  expect((await styleOfText(ui, S1))?.color).toBe('#F8961E')
+  expect((await line())[0]?.color).toBe('#F8961E')
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -1739,7 +1748,7 @@ for (const surface of ['vscode', 'terminal'] as const) {
     await press(menu, 'settings')
     const panel = await $.ui.mount({ ...PANEL, surface })
     for (const ui of [menu, panel]) {
-      expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
+      expect(await chosen(ui, 'chime', CHIMES)).toBe('Off')
       expect((await ui.find({ key: 'row:chime' }))?.text).toMatch(/Chime.*Rise.*Ripple.*Chord.*Off/s)
     }
     await press(panel, 'chime:Chord')
@@ -1772,7 +1781,7 @@ test('a chime turned off in /config before there were three stays off, until one
   await ui.unmount()
 })
 
-test('a chime turned off in the menu before there were three stays off, unless one is set in /config', { ...SLOW, options: { chimeSound: 'rise' } }, async ($, on) => {
+test('a chime turned off in the menu before there were three stays off, unless one is set in /config', { ...SLOW, options: { autoRead: true, chimeSound: 'rise' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on, { chime: { value: false, configured: true } })
   fakeMachine(on, clock)
@@ -1860,7 +1869,7 @@ test('auto-read and the chime are two switches: each of the four ways they stand
   await ui.unmount()
 })
 
-test('with auto-read off, the chime sounds over a reading, here or in another session, and leaves it be', SLOW, async ($, on) => {
+test('with auto-read off, the chime sounds over a reading, here or in another session, and leaves it be', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -1869,15 +1878,15 @@ test('with auto-read off, the chime sounds over a reading, here or in another se
   await press(ui, 'read')
   await $.turn.complete(answered(ANSWER))
   await clock.advance(5000)
-  expect(host.played).toEqual([heard(S1), 'rise (over)', heard(S2), heard(S3_SAID)])
+  expect(host.played).toEqual([heard(S1), 'ripple (over)', heard(S2), heard(S3_SAID)])
   host.takeOver()
   await $.turn.complete(answered(ANSWER))
   await clock.advance(5000)
-  expect(host.played.slice(4)).toEqual(['rise (over)'])
+  expect(host.played.slice(4)).toEqual(['ripple (over)'])
   await ui.unmount()
 })
 
-test('with auto-read off, an answer being read already, played by hand, is not chimed', SLOW, async ($, on) => {
+test('with auto-read off, an answer being read already, played by hand, is not chimed', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
@@ -1890,8 +1899,8 @@ test('with auto-read off, an answer being read already, played by hand, is not c
   await ui.unmount()
 })
 
-for (const [micPause, sounds] of [[true, []], [false, ['rise (over)']]] as const) {
-  test(`with auto-read off, while a microphone records, the chime is ${micPause ? 'silent' : 'heard if the microphone is ignored'}`, { ...SLOW, options: { micPause } }, async ($, on) => {
+for (const [micPause, sounds] of [[true, []], [false, ['ripple (over)']]] as const) {
+  test(`with auto-read off, while a microphone records, the chime is ${micPause ? 'silent' : 'heard if the microphone is ignored'}`, { ...SLOW, options: { micPause, chimeSound: 'ripple' } }, async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
     const host = fakeMachine(on, clock)
@@ -1903,7 +1912,7 @@ for (const [micPause, sounds] of [[true, []], [false, ['rise (over)']]] as const
   })
 }
 
-test('with the voice not installed and auto-read off, the chime is silent and offers nothing', SLOW, async ($, on) => {
+test('with the voice not installed and auto-read off, the chime is silent and offers nothing', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { isInstalled: false })
@@ -2738,7 +2747,7 @@ test('with auto-read on, the voice is started when a turn begins, so its answer 
   await ui.unmount()
 })
 
-test('with auto-read off and the chime on, a turn that begins starts a stopped voice; a message sent before it is up means no chime', SLOW, async ($, on) => {
+test('with auto-read off and the chime on, a turn that begins starts a stopped voice; a message sent before it is up means no chime', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock, { isUp: false, startMs: 3000 })
@@ -2753,7 +2762,7 @@ test('with auto-read off and the chime on, a turn that begins starts a stopped v
   expect([host.state.isUp, host.played]).toEqual([true, []])
   await $.turn.complete(answered(ANSWER))
   await clock.advance(10)
-  expect(host.played).toEqual(['rise (over)'])
+  expect(host.played).toEqual(['ripple (over)'])
 })
 
 test('with auto-read and the chime off, a turn beginning leaves a stopped voice stopped', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
@@ -2923,12 +2932,12 @@ test('every control and every choice has a name a screen reader can say', SLOW, 
   const desktop = await $.ui.mount({ ...reply(), surface: 'desktop' })
   expect((await desktop.find({ key: 'read', type: 'Button' }))?.props.label).toBe('Read aloud')
   await press(desktop, 'settings')
-  expect((await desktop.find({ key: 'chime:Rise', type: 'Button' }))?.props.label).toBe('Rise, selected')
-  expect((await desktop.find({ key: 'chime:Off', type: 'Button' }))?.props.label).toBe('Off')
+  expect((await desktop.find({ key: 'chime:Off', type: 'Button' }))?.props.label).toBe('Off, selected')
+  expect((await desktop.find({ key: 'chime:Rise', type: 'Button' }))?.props.label).toBe('Rise')
   await desktop.unmount()
-  // In the editor a control is a link: its name is in it, after the blanks that show.
+  // In the editor a control is a link: its name is in it, on a line under the one that shows.
   const editor = await $.ui.mount({ ...reply('msg-2'), surface: 'vscode' })
-  expect((await editor.find({ key: 'read', type: 'Markdown' }))?.props.text).toMatch(/^# \[\u00a0{60}Read\u00a0aloud\]\(file:/)
+  expect((await editor.find({ key: 'read', type: 'Markdown' }))?.props.text).toMatch(/^\[\\\nRead\u00a0aloud\u00a0{60}\]\(file:/)
   await editor.unmount()
 })
 

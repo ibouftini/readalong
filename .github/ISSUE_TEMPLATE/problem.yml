@@ -1,0 +1,48 @@
+name: Something doesn't work
+description: The voice, the install, the highlight, or a word read wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for telling me. Only the first three answers are needed.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw or heard. For a word read wrong, paste the sentence.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where do you use Claude Code?
+      options:
+        - VS Code
+        - Terminal
+        - Desktop app
+        - Somewhere else (say where above)
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - WSL, a container or SSH (say which above)
+    validations:
+      required: true
+  - type: input
+    id: message
+    attributes:
+      label: Message shown above the reply, if there was one
+  - type: textarea
+    id: log
+    attributes:
+      label: Last lines of the voice's log, if you can find it
+      description: |
+        The file is `~/.claude/plugins/data/readalong-readalong/server.log`.
+        This page is public, and file paths in the log can show your account name: remove what you don't want to share.
+      render: text

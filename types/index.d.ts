@@ -15,6 +15,8 @@ export type Player = {
   count: number
   phase: Phase
   word: number | null
+  /** Where the voice is thought to be in a sentence whose words are not timed, by how long its sound is: a word, as above. Nothing is lit by it. */
+  guess?: number | null
   /** Whether the server has timed the words of a sentence of this reading. */
   isTimed: boolean
 } | null

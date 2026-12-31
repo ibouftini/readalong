@@ -44,6 +44,10 @@ test('/config picks a colour by name, or a hex code of its own with "custom"', (
   expect(color({ highlightColor: 'custom', customColor: 'pink' })).toBe('yellow')
 })
 
+test('with nothing set in /config, the chime and the text not read yet are not chosen', () => {
+  expect([settingsFrom({}).chime, settingsFrom({}).unread]).toEqual(['auto', 'auto'])
+})
+
 test('each language has its voice, of the kind picked for English, or the voice picked where Kokoro has none', () => {
   expect(voiceFor('en', 'bf_emma')).toBe('bf_emma')
   expect(voiceFor('fr', 'bf_emma')).toBe('ff_siwis')

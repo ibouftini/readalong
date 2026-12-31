@@ -13,10 +13,15 @@
 // at its last. So the window moves only when the reading moves to another line, one line for each,
 // and one place in the reply always gives the same window.
 //
+// A sentence too long to show whole from the third line starts higher, on the first at most; one
+// longer than the window itself is followed as it is said, held as a line read is. Large text in a
+// narrow panel makes both common, and the end of such a sentence was never shown.
+//
 // Line breaks are estimated, as the surfaces do not say where a line wraps: the terminal's width
-// is known in cells, and its font is fixed; the editor gives one in `ch` and draws a proportional
-// font, narrower on average, so there the estimate counts more lines than it draws. A wrong guess
-// moves the line read a line or so from the third, never out of the window, and never sideways.
+// is known in cells, and its font is fixed; the editor gives its whole panel's in `ch`, of which a
+// reply has some six less (`widthOf` in reply.tsx), and draws a proportional font, narrower on
+// average, so there the estimate mostly counts more lines than it draws. A wrong guess moves the
+// line read a line or so from the third, and never sideways.
 
 import type { Block, Reading } from './text'
 
@@ -152,16 +157,39 @@ export function lineAt(all: readonly Line[], block: number, at: number): number 
   return found === -1 ? all.findIndex(line => line.block === block) : found
 }
 
+/** Whether `lit` of block `block`, [from, to), takes more lines than the window has: its words are then followed. */
+export function isTallerThanWindow(reading: Reading, block: number, lit: readonly [number, number], width: number, isTerminal: boolean): boolean {
+  const all = linesOfReply(reading, width, isTerminal)
+  return lineAt(all, block, lit[1] - 1) - lineAt(all, block, lit[0]) >= TEXT_LINES
+}
+
 /**
- * The window to draw while character `at` of block `block` is being read (the word, or the
- * sentence's start), at `width` cells. A reply that fits in the window is drawn whole.
+ * The words that move the window as they are said, by their index, in a sentence taller than it:
+ * `lit` of block `block`, whose words start at characters `starts`.
  */
-export function windowOf(reading: Reading, block: number, at: number, width: number, isTerminal: boolean): Window {
+export function movesOf(reading: Reading, block: number, lit: readonly [number, number], starts: readonly number[], width: number, isTerminal: boolean): number[] {
+  const firsts = starts.map(start => {
+    const view = windowOf(reading, block, lit, width, isTerminal, start)
+    return view.kind === 'window' ? view.first : 0
+  })
+  return firsts.flatMap((first, i) => (i > 0 && first !== firsts[i - 1] ? [i] : []))
+}
+
+/**
+ * The window to draw while `lit` of block `block`, [from, to), is being read (the word, or the
+ * sentence), at `width` cells; `said` is where the voice is in it, its start where that is not
+ * known. A reply that fits in the window is drawn whole.
+ */
+export function windowOf(reading: Reading, block: number, lit: readonly [number, number], width: number, isTerminal: boolean, said = lit[0]): Window {
   const all = linesOfReply(reading, width, isTerminal)
   if (all.length <= WINDOW_LINES || reading.blocks[block] === undefined) return { kind: 'whole' }
-  const read = lineAt(all, block, at)
-  // The window's first line: the line read held third, from the reply's first line to its last.
-  const first = Math.max(0, Math.min(read - HOLD, all.length - TEXT_LINES))
+  const from = lineAt(all, block, lit[0])
+  const to = lineAt(all, block, Math.max(lit[0], lit[1] - 1))
+  // What is read held third, from the reply's first line to its last; higher where its end would
+  // not show; and where it is taller than the window, the line being said held third instead.
+  const spare = TEXT_LINES - (to - from + 1)
+  const top = spare >= 0 ? from - Math.min(HOLD, spare) : Math.max(from, Math.min(lineAt(all, block, said) - HOLD, to - TEXT_LINES + 1))
+  const first = Math.max(0, Math.min(top, all.length - TEXT_LINES))
   const last = first + TEXT_LINES - 1
   const isMoreAbove = first > 0
   const isMoreBelow = last < all.length - 1
@@ -171,7 +199,7 @@ export function windowOf(reading: Reading, block: number, at: number, width: num
   if (!isMoreAbove) return { kind: 'window', first, from: 0, to: lastLine.block, toLines: null, isAtTop: true, isMoreAbove, isMoreBelow }
   // Further on, it is drawn down to the window's last line, from a block far enough above to fill
   // the window whatever the estimate's error, and aligned to the window's bottom.
-  const from = all[Math.max(0, first - TEXT_LINES)]?.block ?? 0
+  const start = all[Math.max(0, first - TEXT_LINES)]?.block ?? 0
   const toLines = all.slice(0, last + 1).filter(line => line.block === lastLine.block && line.kind !== 'gap').length
-  return { kind: 'window', first, from, to: lastLine.block, toLines, isAtTop: false, isMoreAbove, isMoreBelow }
+  return { kind: 'window', first, from: start, to: lastLine.block, toLines, isAtTop: false, isMoreAbove, isMoreBelow }
 }

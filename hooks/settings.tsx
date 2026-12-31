@@ -58,8 +58,9 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
 
 /**
  * How the sentence being read is drawn, in a colour named or `#RRGGBB`: a marker behind it, its
- * text dark or white to stay readable; or an underline, its text in the colour. The same in light
- * and dark themes.
+ * text dark or white to stay readable; or a line under it, whose words are drawn inside in their
+ * own colour (reply.tsx): in this one, yellow words on a light page could not be read. The same in
+ * light and dark themes.
  */
 export function litBy(highlight: Exclude<Highlight, 'off'>, color: string): TextProps {
   const hex = colorHex(color)
@@ -72,6 +73,20 @@ export function litBy(highlight: Exclude<Highlight, 'off'>, color: string): Text
  * stacks above any box that is not; one beside each button or clear area lifts it over its icon.
  */
 export const LIFT = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill-opacity="0"/></svg>'
+
+/**
+ * The dot on the choice in force. The editor's button has a border of 1 pixel and 8 of air before
+ * its word, whatever the font. `DOT_ROOM`, a hair space that starts the word of every choice, chosen
+ * or not, adds to that air, so the dot has as much of it on its left as on its right. The picture is
+ * the dot, after the air on its left; `DOT_INSET`, in `ch`, is its half of the hair space.
+ */
+const DOT = { width: 8, height: 4 }
+const DOT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${DOT.width}" height="${DOT.height}"><circle cx="5" cy="2" r="1.7" fill="currentColor"/></svg>`
+const DOT_ROOM = '\u200a'
+const DOT_INSET = 0.1
+
+/** Between two choices in words in the editor, in `ch`: less than between colours, to make up for the dot's room, so no row is longer for it. */
+const WORDS_GAP = 0.4
 
 /** How wide a colour is in the editor, in `ch`: the six of them fit on one line of a narrow panel. */
 const SWATCH_WIDTH = 3.2
@@ -115,7 +130,7 @@ export function levelled({ Box }: UI, surface: RenderSurface, key: string, held:
   )
 }
 
-/** What a clear area holds first: more unbreakable blanks than any box round one is wide. */
+/** What a clear area holds after its name: more unbreakable blanks than any box round one is wide. */
 const BLANKS = '\u00a0'.repeat(60)
 
 /**
@@ -124,13 +139,14 @@ const BLANKS = '\u00a0'.repeat(60)
  *
  * A Button would not: Claude Code's newer look fills one with an opaque grey while the mouse is
  * over it, and a button holds plain text only, so whatever is drawn beneath it goes blank. A link
- * in Markdown is as clickable, by mouse and keyboard, and is never filled. Its text is
- * blanks, and it is a heading, whose taller line puts the link's underline below the row, out of sight.
- * The editor shows the link's address while the mouse rests on it, so the address is the name. The
- * name is also in the link, after the blanks, where the box cuts it off: a screen reader says it.
+ * in Markdown is as clickable, by mouse and keyboard, and is never filled. Its first line is
+ * empty: all the row shows. Its name is on the next one, which the box cuts off with the link's
+ * underline, for a screen reader to say, with blanks to make the area as wide as the box. Not a
+ * heading, which would lower the line as well: a screen reader goes from turn to turn by those.
+ * The editor shows the link's address while the mouse rests on it, so the address is the name.
  */
 export function clickArea({ Markdown }: UI, key: string, name: string, onPress: () => void): RenderElement {
-  return <Markdown key={key} text={`# [${BLANKS}${name.replace(/ /g, '\u00a0')}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
+  return <Markdown key={key} text={`[\\\n${name.replace(/ /g, '\u00a0')}${BLANKS}](file:${encodeURIComponent(` ${name}`)})`} onLinkPress={onPress} />
 }
 
 /** The grey of the Advanced banner in the desktop app: see-through, so it shows on a light page and a dark one alike. */
@@ -273,21 +289,43 @@ export function settingsRows(
    * by the first line of choices. `hint`, a few quiet words after them, says what they are about.
    * In the editor, where the choices would have under `CHOICES_WIDTH`, they go under the name.
    */
-  const named = (key: string, name: string, choices: RenderElement[], hint?: string): RenderElement => (
+  const named = (key: string, name: string, choices: RenderElement[], hint?: string, gap = 0.6): RenderElement => (
     <Box key={`row:${key}`} flexDirection="row" flexWrap={surface === 'vscode' ? 'wrap' : 'nowrap'} alignItems={surface === 'desktop' ? 'center' : 'flex-start'} columnGap={1}>
       {rowName(ui, surface, name)}
-      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={surface === 'vscode' ? 0.6 : 1} flexGrow={1} flexShrink={1} {...(surface === 'vscode' ? { width: CHOICES_WIDTH } : {})}>
+      <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={surface === 'vscode' ? gap : 1} flexGrow={1} flexShrink={1} {...(surface === 'vscode' ? { width: CHOICES_WIDTH } : {})}>
         {choices}
-        {hint === undefined ? null : levelled(ui, surface, `${key}:hint`, <Text key={`${key}:hint`} dimColor>{hint}</Text>, 1)}
+        {hint === undefined ? null : levelled(ui, surface, `${key}:hint`, <Box paddingLeft={surface === 'vscode' ? 0.6 - gap : 0}><Text key={`${key}:hint`} dimColor>{hint}</Text></Box>, 1)}
       </Box>
     </Box>
   )
 
   /**
    * A choice's label: the one in force says so in words, as colour alone marks it to the eye. The
-   * editor draws the label itself in the button, so there it is the word alone.
+   * editor draws the label itself in the button, so there it is the word alone, and `dotted` says so.
    */
-  const labelled = (word: string, isChosen: boolean) => (isChosen && surface !== 'vscode' ? `${word}, selected` : word)
+  const labelled = (word: string, isChosen: boolean) => (surface === 'vscode' ? `${DOT_ROOM}${word}` : isChosen ? `${word}, selected` : word)
+
+  /**
+   * In the editor, a choice's button with the dot of the one in force, as on a colour, for the eye
+   * that sees no difference between its two greys; a screen reader says "Selected" before the word.
+   * The dot is in a box of no width, over the air the button has before its word: every choice has
+   * the same air, so a pick moves nothing. It is drawn in the text's colour.
+   */
+  const dotted = (button: RenderElement, isChosen: boolean) =>
+    surface !== 'vscode' || !('Svg' in ui) ? (
+      button
+    ) : (
+      <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
+        <Box width={0} flexShrink={0}>
+          {isChosen ? (
+            <Box flexShrink={0} paddingLeft={DOT_INSET}>
+              <ui.Svg source={DOT_SVG} alt="Selected" width={DOT.width} height={DOT.height} />
+            </Box>
+          ) : null}
+        </Box>
+        {button}
+      </Box>
+    )
 
   /** One row: its name, then a button per choice, the one in force marked. */
   const row = <T extends string | boolean>(
@@ -310,14 +348,18 @@ export function settingsRows(
           ui,
           surface,
           `${key}:${word}`,
-          <Button key={`${key}:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void pick(choice)}>
-            <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
-              {word}
-            </Text>
-          </Button>,
+          dotted(
+            <Button key={`${key}:${word}`} label={labelled(word, isChosen)} dimColor={!isChosen} onPress={() => void pick(choice)}>
+              <Text color={isChosen ? 'claude' : undefined} dimColor={!isChosen}>
+                {word}
+              </Text>
+            </Button>,
+            isChosen,
+          ),
         )
       }),
       hint,
+      WORDS_GAP,
     )
   const onOff = [
     [true, 'On'],
@@ -365,7 +407,7 @@ export function settingsRows(
                 <Text color={isChosen ? inkOn(hex) : hex}>●</Text>
               </Box>
             </Box>
-            {clickArea(ui, `color:${word}`, word, () => void picks.highlightColor(value))}
+            {clickArea(ui, `color:${word}`, isChosen ? `${word} selected` : word, () => void picks.highlightColor(value))}
           </Box>,
         )
       }

@@ -44,9 +44,9 @@ test('a reply that fits in the window is drawn whole', () => {
   // Five one-line paragraphs and the four blank rows between them: nine lines, under the window's ten.
   expect(linesOfReply(reading, 80, true)).toHaveLength(9)
   expect(9).toBeLessThan(WINDOW_LINES)
-  reading.sentences.forEach(s => expect(windowOf(reading, s.block, s.start, 80, true)).toEqual({ kind: 'whole' }))
+  reading.sentences.forEach(s => expect(windowOf(reading, s.block, [s.start, s.start + 1], 80, true)).toEqual({ kind: 'whole' }))
   const longer = parse(paragraphs(6))
-  expect(longer.sentences.every(s => windowOf(longer, s.block, s.start, 80, true).kind === 'window')).toBe(true)
+  expect(longer.sentences.every(s => windowOf(longer, s.block, [s.start, s.start + 1], 80, true).kind === 'window')).toBe(true)
 })
 
 test('the line read is held on the window\'s third line, from the reply\'s start to its end', () => {
@@ -56,7 +56,7 @@ test('the line read is held on the window\'s third line, from the reply\'s start
       const all = linesOfReply(reading, width, true)
       let previous = 0
       for (const s of reading.sentences) {
-        const w = windowOf(reading, s.block, s.start, width, true)
+        const w = windowOf(reading, s.block, [s.start, s.start + 1], width, true)
         if (w.kind === 'whole') continue
         const read = lineAt(all, s.block, s.start)
         // Inside the window, on its third line unless the window is at the reply's start or end.
@@ -84,7 +84,7 @@ test('following words, the window moves one line as the reading moves to the nex
   const text = reading.blocks[0] === undefined ? '' : textOf(reading.blocks[0])
   let previous = -1
   for (const m of text.matchAll(/\S+/g)) {
-    const w = windowOf(reading, 0, m.index ?? 0, 60, true)
+    const w = windowOf(reading, 0, [m.index ?? 0, (m.index ?? 0) + 1], 60, true)
     if (w.kind !== 'window') throw new Error('no window')
     if (previous >= 0) expect(w.first - previous).toBeLessThanOrEqual(1)
     previous = w.first
@@ -95,14 +95,14 @@ test('following words, the window moves one line as the reading moves to the nex
 
 test('one place in the reply always gives the same window, whatever was read before', () => {
   const reading = parse(MIXED)
-  const forward = reading.sentences.map(s => windowOf(reading, s.block, s.start, 80, true))
-  const backward = [...reading.sentences].reverse().map(s => windowOf(reading, s.block, s.start, 80, true)).reverse()
+  const forward = reading.sentences.map(s => windowOf(reading, s.block, [s.start, s.start + 1], 80, true))
+  const backward = [...reading.sentences].reverse().map(s => windowOf(reading, s.block, [s.start, s.start + 1], 80, true)).reverse()
   expect(backward).toEqual(forward)
 })
 
 test('the window is worked out quickly enough to redraw at every word of a long reply', () => {
   const reading = parse(Array.from({ length: 60 }, (_, i) => `Paragraph ${i} ${'has words in it. '.repeat(6)}`).join('\n\n'))
   const started = Date.now()
-  for (const s of reading.sentences) windowOf(reading, s.block, s.start, 80, true)
+  for (const s of reading.sentences) windowOf(reading, s.block, [s.start, s.start + 1], 80, true)
   expect(Date.now() - started).toBeLessThan(1000)
 })

@@ -48,38 +48,82 @@ const NAMES = Object.keys(TAKES) as PickName[]
 const keyOf = (name: PickName) => (name === 'chime' ? 'chimeSound' : name)
 
 /** The `/config` value a pick stands in for. */
-const configuredOf = <K extends PickName>(s: Settings, name: K) => (name === 'view' ? undefined : s[name as keyof Settings]) as Now[K] | undefined
+const configuredOf = <K extends PickName>(s: Settings, name: K) => (name === 'view' ? undefined : s[name as keyof Settings]) as Now[K] | 'auto' | undefined
 
-/** How a pick is kept in `$.store`: with the `/config` value it was made under, so a later change there wins. */
-type Kept = { value?: unknown; configured?: unknown } | undefined
+/**
+ * How a pick is kept in `$.store`: with the `/config` value it was made under, so a later change there
+ * wins; and `defaults`, which set of defaults that value may have been, from when some were changed on.
+ */
+type Kept = { value?: unknown; configured?: unknown; defaults?: unknown } | undefined
+
+/** The set of defaults now; picks kept up to 0.3.1 name none. */
+const DEFAULTS = 2
+
+/** The defaults up to 0.3.1 of the settings whose default is `auto` since. */
+const FORMER: { [K in PickName]?: Now[K] } = { chime: 'rise', unread: 'dim' }
+
+/**
+ * Whether `/config` holds no choice of a setting: `auto`, or its former default, which VS Code's
+ * form stored there with whatever else was changed. No one can tell that from one set on purpose.
+ */
+const isUnchosen = (s: Settings, name: 'chime' | 'unread') => s[name] === 'auto' || s[name] === FORMER[name]
+
+/** Whether a pick was made up to 0.3.1, of a setting whose default has changed since. */
+const isFormer = (name: PickName, kept: Kept) => FORMER[name] !== undefined && kept?.defaults === undefined
+
+/**
+ * Whether a pick stands: no other value was set in `/config` since it was made. One of up to 0.3.1
+ * made with nothing set there names the former default.
+ */
+function stands(s: Settings, name: PickName, kept: Kept): boolean {
+  const configured = configuredOf(s, name)
+  return kept?.configured === configured || (isFormer(name, kept) && kept?.configured === FORMER[name] && configured === 'auto')
+}
+
+/** Keeps a pick with the configured value it was made under. */
+async function keep<K extends PickName>($: $, s: Settings, name: K, value: Now[K]) {
+  await $.store.set(keyOf(name), { value, configured: configuredOf(s, name), defaults: DEFAULTS })
+}
 
 /** A setting as last picked, from `$.store`; undefined where the configured value applies. */
 async function keptPick<K extends PickName>($: $, s: Settings, name: K): Promise<Now[K] | undefined> {
   const kept = (await $.store.get(keyOf(name))) as Kept
   const value = TAKES[name](kept?.value)
-  if (value !== undefined) return kept?.configured === configuredOf(s, name) ? value : undefined
+  if (value !== undefined) {
+    if (!stands(s, name, kept)) return undefined
+    // Kept anew as one made now, so that a later change in `/config` wins over it too.
+    if (isFormer(name, kept)) await keep($, s, name, value).catch(() => undefined)
+    return value
+  }
   return name === 'chime' ? ((await formerChime($, s)) as Now[K] | undefined) : undefined
 }
 
 /**
  * Up to 0.2.3 there was one chime, on or off, kept and configured as `chime`. One turned off there
  * stays off until a chime is picked, so an update never brings the sound back on someone who had
- * silenced it. Picked in the menu, that is any of them; in `/config`, any but rise, which is the
- * default there and cannot be told from nothing picked.
+ * silenced it.
  */
 async function formerChime($: $, s: Settings): Promise<Chime | undefined> {
-  if (s.chime !== 'rise') return undefined
+  if (!isUnchosen(s, 'chime')) return undefined
   const former = (await $.store.get('chime')) as Kept
   const wasOn = typeof former?.value === 'boolean' && former.configured === s.wasChimeOn ? former.value : s.wasChimeOn
   return wasOn ? undefined : 'off'
 }
 
+/**
+ * What is in force, with `picked` over the configured values. The chime, while none was ever
+ * chosen, goes with auto-read: Rise before an answer that is read, and none where nothing is, so a
+ * sound that comes by itself is always one the person asked for. The text not read yet goes with
+ * the highlight: plain, but dim where nothing else shows the place.
+ */
 function inForce(s: Settings, picked: Partial<Now>): Now {
   const now: Record<string, unknown> = { view: 'window' }
   for (const name of NAMES) {
     const value = picked[name] ?? configuredOf(s, name)
     if (value !== undefined) now[name] = value
   }
+  if (picked.chime === undefined && isUnchosen(s, 'chime')) now['chime'] = now['autoRead'] === true ? 'rise' : 'off'
+  if (picked.unread === undefined && isUnchosen(s, 'unread')) now['unread'] = now['highlight'] === 'off' ? 'dim' : 'plain'
   return now as Now
 }
 
@@ -94,7 +138,9 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
  * it stood when the session started, so a pick applied only once the session was reopened.
  */
 export async function settingNow<K extends PickName>($: $, s: Settings, name: K): Promise<Now[K]> {
-  return (await keptPick($, s, name)) ?? inForce(s, {})[name]
+  const kept = await keptPick($, s, name)
+  if (kept !== undefined) return kept
+  return inForce(s, name === 'chime' ? { autoRead: await settingNow($, s, 'autoRead') } : {})[name]
 }
 
 /**
@@ -112,10 +158,10 @@ export async function restorePicks($: $, s: Settings): Promise<Now> {
 
 const isSame = (a: Partial<Now>, b: Partial<Now>) => NAMES.every(name => a[name] === b[name])
 
-/** Keeps a pick with the configured value it was made under, and uses it, whether or not it could be kept. */
+/** Keeps a pick, and uses it, whether or not it could be kept. */
 export async function pick<K extends PickName>($: $, s: Settings, name: K, value: Now[K]) {
   try {
-    await $.store.set(keyOf(name), { value, configured: configuredOf(s, name) })
+    await keep($, s, name, value)
   } finally {
     await update($, pickedState, picked => ({ ...picked, [name]: value }))
   }
