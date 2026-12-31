@@ -12,6 +12,8 @@
 
 <p align="center">
   Made for English. Some other languages are read too: see <a href="#languages">Languages</a>.
+  <br>
+  readalong is in beta until 1.0.0, so some things may still change.
 </p>
 
 <p align="center">
@@ -20,7 +22,9 @@
   <a href="#install">Install</a> · <a href="#how-to-use-it">How to use it</a> · <a href="#languages">Languages</a> · <a href="#settings">Settings</a> · <a href="#what-runs-on-your-computer">What runs on your computer</a> · <a href="#if-something-goes-wrong">Help</a>
 </p>
 
-https://github.com/user-attachments/assets/76444693-7ebb-4487-913f-2472cd2c63d1
+https://github.com/user-attachments/assets/36cfe70f-1e6a-437a-aa0c-11b43f3b6a77
+
+What the film shows: Claude Code answers a question, and readalong reads the answer aloud while each sentence lights up.
 
 ## Install
 
