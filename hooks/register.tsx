@@ -5,7 +5,7 @@ import { cannotCall, noteAsk, noteEnd, noteFailure, noteMessage, noteStart, note
 import { beginAgain, isEngineLine, noteFinished, unreadLanguage, voiceOf, whyUnread } from './answers'
 import { redrawInstall } from './install'
 import { playOrPause, tellOfShortcut } from './keys'
-import { nameToSay, noteTitle, sayWho } from './naming'
+import { nameToSay, sayOpen } from './naming'
 import { drawPanel, openPanel, PANEL } from './panel'
 import { restorePicks, settingNow } from './picks'
 import { chimeReady, makeName, reset, start, stop } from './reader'
@@ -48,9 +48,9 @@ export const register: Register = (on, options) => {
     // session is open, and keep saying so every 30 seconds.
     void warmUp($, s)
       .catch(() => undefined)
-      .then(() => sayWho($))
+      .then(() => sayOpen($))
     beat?.cancel()
-    beat = $.clock.every(30_000, () => void sayWho($))
+    beat = $.clock.every(30_000, () => void sayOpen($))
     void $.command
       .register({
         name: PANEL,
@@ -63,16 +63,6 @@ export const register: Register = (on, options) => {
     return started
   })
 
-  // The name the person gave the session, however they gave it.
-  on('classic.SessionStart', ($, e, next) => {
-    noteTitle(e.session_title)
-    return next(e)
-  })
-  on('classic.UserPromptSubmit', ($, e, next) => {
-    noteTitle(e.session_title)
-    return next(e)
-  })
-
   // /clear, /resume and /branch end the session and empty its state, and start none: without this,
   // the speed, the voice and every other pick would go back to the configured ones, and the voice
   // would take this session for closed.
@@ -80,8 +70,8 @@ export const register: Register = (on, options) => {
     // The last answer goes with the conversation it was in.
     beginAgain(e.source === 'clear')
     beat?.cancel()
-    beat = $.clock.every(30_000, () => void sayWho($))
-    void sayWho($)
+    beat = $.clock.every(30_000, () => void sayOpen($))
+    void sayOpen($)
     await renew($, s)
     return next(e)
   })

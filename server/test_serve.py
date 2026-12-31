@@ -727,27 +727,15 @@ class KeptTest(unittest.TestCase):
         # Counted from when it was given up, 90 s after its last word: the voice exits at 60.
         self.assertEqual(self.service.alone_for(), 60)
 
-    def test_a_session_is_told_how_many_are_open_and_whether_another_has_its_name(self) -> None:
-        said = lambda session, name: self.service.session({'session': session, 'open': True, 'name': name})
-        self.assertEqual(said('a', 'shop'), {'sessions': 1, 'shared': False, 'last': False})
-        self.assertEqual(said('b', 'notes'), {'sessions': 2, 'shared': False, 'last': False})
-        self.assertTrue(said('c', 'Shop')['shared'], 'the same name to the ear')
-        self.assertTrue(said('a', 'shop')['shared'])
-        # Renamed, it shares its name no more, and neither does the other.
-        self.assertFalse(said('c', 'Paris tour')['shared'])
-        self.assertFalse(said('a', 'shop')['shared'])
-
-    def test_the_name_of_a_session_closed_or_gone_silent_is_forgotten(self) -> None:
-        self.service.session({'session': 'closed', 'name': 'shop'})
-        self.service.session({'session': 'killed', 'name': 'shop'})
-        self.service.session({'session': 'closed', 'open': False})
-        self.assertEqual(self.service.names, {'killed': 'shop'})
-        self.clock.now += 91
-        self.assertEqual(self.service.session({'session': 'open', 'name': 'shop'}), {'sessions': 1, 'shared': False, 'last': False})
-        self.assertEqual(self.service.names, {'open': 'shop'})
+    def test_a_session_is_told_how_many_are_open(self) -> None:
+        said = lambda session, is_open=True: self.service.session({'session': session, 'open': is_open})
+        self.assertEqual(said('a'), {'sessions': 1, 'last': False})
+        self.assertEqual(said('b'), {'sessions': 2, 'last': False})
+        said('a', False)
+        self.assertEqual(said('b'), {'sessions': 1, 'last': False})
 
     def test_the_session_heard_last_is_the_one_whose_words_sounded_until_ten_minutes_of_silence(self) -> None:
-        is_last = lambda session: self.service.session({'session': session, 'name': session})['last']
+        is_last = lambda session: self.service.session({'session': session})['last']
         made = self.service.clips.add(('Hi.', 'v', 1.0, ''), silence(2000), [])
         played = unittest.mock.Mock(id='1', state='playing', error='')
         with unittest.mock.patch.object(self.service.voice, 'play', return_value=played) as play:

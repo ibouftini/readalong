@@ -13,13 +13,13 @@ type On = Parameters<typeof mock.clock>[0]
 type Engine = Parameters<TestBody>[0]
 
 /**
- * Stands for the voice, as serve.py answers about the sessions open: `others` are the names the
- * others go by. `isOld` is one from before the names, which only counts the sessions. Each sound
+ * Stands for the voice, as serve.py answers about the sessions open, `others` beside this one, and for
+ * what the session's transcript holds. `isOld` is one that only counts the sessions. Each sound
  * lasts a second, and takes `makeMs` to make, one at a time; `heard` is what was said, in order.
  */
-function voice(on: On, clock: MockClock, given: { others?: string[]; root?: string; titles?: string[]; isOld?: boolean; isNameLost?: boolean; makeMs?: number } = {}) {
+function voice(on: On, clock: MockClock, given: { others?: number; root?: string; titles?: string[]; isOld?: boolean; isNameLost?: boolean; makeMs?: number } = {}) {
   const v = {
-    others: given.others ?? [],
+    others: given.others ?? 0,
     root: given.root ?? ROOT,
     titles: given.titles,
     /** The session heard last. */
@@ -38,8 +38,6 @@ function voice(on: On, clock: MockClock, given: { others?: string[]; root?: stri
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('session.state', (_, e) => ({ status: e.status }))
   on('classic.PermissionRequest', () => ({}))
-  on('classic.UserPromptSubmit', () => ({}))
-  on('classic.SessionStart', () => ({}))
   on('session.surfaces', () => ({ value: ['terminal' as const] }))
   on('session.root', () => ({ value: v.root }))
   on('session.info', () => (v.titles === undefined ? { deny: 'no transcript' } : { value: { transcriptPath: TRANSCRIPT } as never }))
@@ -58,11 +56,11 @@ function voice(on: On, clock: MockClock, given: { others?: string[]; root?: stri
     const route = e.url.replace(/^https?:\/\/[^/]+/, '')
     const sent = String(e.init?.body ?? '{}')
     const body = JSON.parse(sent) as Record<string, unknown>
-    if (route !== '/v1/session' && route !== '/v1/clips') v.told.push(`${route} ${sent.replace(/"clip":"[^"]*"/, '')}`)
-    if (route === '/health') return answer({ service: 'readalong', protocol: 6, model: true, sessions: 1 + v.others.length })
+    if (route !== '/v1/clips') v.told.push(`${route} ${sent.replace(/"clip":"[^"]*"/, '')}`)
+    if (route === '/health') return answer({ service: 'readalong', protocol: 6, model: true, sessions: 1 + v.others })
     if (route === '/v1/session') {
-      const sessions = 1 + v.others.length
-      return answer(given.isOld ? { sessions } : { sessions, shared: v.others.includes(String(body.name)), last: v.last === body.session })
+      const sessions = 1 + v.others
+      return answer(given.isOld ? { sessions } : { sessions, last: v.last === body.session })
     }
     if (route === '/v1/clips') {
       v.made.push(String(body.input))
@@ -99,6 +97,7 @@ async function waits($: Engine, clock: MockClock) {
 }
 
 const titled = (title: string) => JSON.stringify({ type: 'ai-title', aiTitle: title, sessionId: '1' })
+const renamed = (title: string) => JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: '1' })
 
 test('with one session open, no name is said, before an answer or in an alert', { ...SLOW, options: { ...AUTO.options, alert: true } }, async ($, on) => {
   const clock = mock.clock(on)
@@ -108,20 +107,20 @@ test('with one session open, no name is said, before an answer or in an alert', 
   expect(v.heard).toEqual(['All is done.', 'Claude is waiting for your OK to run git.'])
 })
 
-test('with several, the folder is said when the voice passes to this session, and not again while it stays', AUTO, async ($, on) => {
+test('with several, the name on the tab is said when the voice passes to this session, and not again while it stays', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'] })
+  const v = voice(on, clock, { others: 1, titles: [titled('Old title'), '{"type":"user"}', titled('Login redirect loop'), '{"type":"assistant"}'] })
   await answers($, clock)
   await answers($, clock, 'It is tested.')
-  expect(v.heard).toEqual(['shop steady.', 'All is done.', 'It is tested.'])
+  expect(v.heard).toEqual(['Login redirect loop.', 'All is done.', 'It is tested.'])
   v.last = 'another session'
   await answers($, clock, 'It is over.')
-  expect(v.heard.slice(3)).toEqual(['shop steady.', 'It is over.'])
+  expect(v.heard.slice(3)).toEqual(['Login redirect loop.', 'It is over.'])
 })
 
 test('an answer the person plays has no name: they are there', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'] })
+  const v = voice(on, clock, { others: 1 })
   const ui = await $.ui.mount({ plugin: 'readalong', component: 'AssistantMessage', requestId: 'msg-1', props: { text: 'All is done.', isFirstOfReply: true }, surface: 'terminal' })
   await ui.press({ key: 'read' })
   await clock.advance(3000)
@@ -129,41 +128,30 @@ test('an answer the person plays has no name: they are there', { ...SLOW, option
   await ui.unmount()
 })
 
-test('two sessions in one project are told apart by the title on the tab, the last one written', AUTO, async ($, on) => {
-  const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['shop steady'], titles: [titled('Old title'), '{"type":"user"}', titled('Login redirect loop'), '{"type":"assistant"}'] })
-  await answers($, clock)
-  expect(v.heard).toEqual(['Login redirect loop.', 'All is done.'])
-})
-
 for (const [what, titles] of [
-  ['there is none yet', []],
+  ['the tab has no name yet', []],
   ['the transcript cannot be read', undefined],
-  ['its row is not what it was', ['{"type":"ai-title","aiTitle":']],
-  ['its row names it otherwise', ['{"type":"ai-title","name":"Login"}']],
+  ['the row of the name is not what it was', ['{"type":"ai-title","aiTitle":']],
+  ['the row names it otherwise', ['{"type":"ai-title","name":"Login"}']],
 ] as const) {
-  test(`where a title is needed and ${what}, the folder is said, and the answer read`, AUTO, async ($, on) => {
+  test(`${what}: the project's folder is said, and the answer read`, AUTO, async ($, on) => {
     const clock = mock.clock(on)
-    const v = voice(on, clock, { others: ['shop steady'], titles: titles === undefined ? undefined : [...titles] })
+    const v = voice(on, clock, { others: 1, titles: titles === undefined ? undefined : [...titles] })
     await answers($, clock)
     expect(v.heard).toEqual(['shop steady.', 'All is done.'])
   })
 }
 
-test('the name the person gave comes first, and a new one is said from the next message on', AUTO, async ($, on) => {
+test('a name the person gave with /rename is said, though the title the tab had is written after it', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'] })
-  await $.classic.SessionStart({ source: 'resume', session_title: 'Paris tour' })
+  const v = voice(on, clock, { others: 1, titles: [titled('Login redirect loop'), renamed('Paris-tour'), renamed('Rome-tour'), titled('Login redirect loop')] })
   await answers($, clock)
-  v.last = ''
-  await $.classic.UserPromptSubmit({ prompt: 'go on', session_title: 'Rome-tour' })
-  await answers($, clock)
-  expect(v.heard).toEqual(['Paris tour.', 'All is done.', 'Rome tour.', 'All is done.'])
+  expect(v.heard).toEqual(['Rome tour.', 'All is done.'])
 })
 
 test('a voice from before the names only counts the sessions: the folder is said before each answer', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['shop steady'], isOld: true })
+  const v = voice(on, clock, { others: 1, isOld: true })
   await answers($, clock)
   await answers($, clock)
   expect(v.heard).toEqual(['shop steady.', 'All is done.', 'shop steady.', 'All is done.'])
@@ -171,21 +159,21 @@ test('a voice from before the names only counts the sessions: the folder is said
 
 test('a name that cannot be said is "another session" before an answer, as silence would say the last one goes on', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'], root: '/home/u' })
+  const v = voice(on, clock, { others: 1, root: '/home/u' })
   await answers($, clock)
   expect(v.heard).toEqual(['another session.', 'All is done.'])
 })
 
 test('a worktree Claude Code made is called by its project', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'], root: '/home/u/code/shop/.claude/worktrees/bright-fox' })
+  const v = voice(on, clock, { others: 1, root: '/home/u/code/shop/.claude/worktrees/bright-fox' })
   await answers($, clock)
   expect(v.heard).toEqual(['shop.', 'All is done.'])
 })
 
 test('the name is made while Claude works, and an answer that comes meanwhile waits for that one', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'], makeMs: 1000 })
+  const v = voice(on, clock, { others: 1, makeMs: 1000 })
   await $.turn.start({ text: 'Go on.', turnId: 'turn-1' })
   await clock.advance(500)
   expect(v.made).toEqual(['shop steady.'])
@@ -200,7 +188,7 @@ test('the name is made while Claude works, and an answer that comes meanwhile wa
 
 test('an answer whose name the voice fails to make is read all the same, and nothing shows', AUTO, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['notes'], isNameLost: true })
+  const v = voice(on, clock, { others: 1, isNameLost: true })
   await answers($, clock)
   expect(v.heard).toEqual(['All is done.'])
   expect(v.told.filter(told => /synthesis|shop/.test(told))).toEqual([])
@@ -208,17 +196,17 @@ test('an answer whose name the voice fails to make is read all the same, and not
 
 test('an alert names the session each time, though it was the last heard', ALERT, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['shop steady'], titles: [titled('Login redirect loop')] })
+  const v = voice(on, clock, { others: 1, titles: [titled('Login redirect loop')] })
   await waits($, clock)
   await $.session.state({ status: 'busy' })
-  v.others = ['notes']
+  v.titles = [renamed('Rome-tour')]
   await waits($, clock)
-  expect(v.heard).toEqual(['In Login redirect loop, Claude is waiting for your OK to run git.', 'In shop steady, Claude is waiting for your OK to run git.'])
+  expect(v.heard).toEqual(['In Login redirect loop, Claude is waiting for your OK to run git.', 'In Rome tour, Claude is waiting for your OK to run git.'])
 })
 
-test('the name goes to the voice alone, to be compared and said: to no command, toast or other request', { ...SLOW, options: { ...AUTO.options, alert: true } }, async ($, on) => {
+test('the name goes to the voice alone, to be said: to no command, toast or other request', { ...SLOW, options: { ...AUTO.options, alert: true } }, async ($, on) => {
   const clock = mock.clock(on)
-  const v = voice(on, clock, { others: ['zanzibar'], root: '/home/u/code/zanzibar', titles: [titled('Quagga')] })
+  const v = voice(on, clock, { others: 1, root: '/home/u/code/zanzibar', titles: [titled('Quagga')] })
   await answers($, clock)
   await waits($, clock)
   expect(v.heard).toEqual(['Quagga.', 'All is done.', 'In Quagga, Claude is waiting for your OK to run git.'])

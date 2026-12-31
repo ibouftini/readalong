@@ -54,13 +54,15 @@ function computer(on: On, given: Given = {}) {
   mock.env(on, { HOME: `/home/${SECRET}` })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: `/home/${SECRET}/${SECRET}` }))
+  on('session.info', () => ({ value: { transcriptPath: `/home/${SECRET}/1.jsonl` } as never }))
+  on('fs.stat', () => ({ value: { size: 1000 } as never }))
   on('session.version', () => ({ value: { version: given.claude ?? '2.1.358' } }))
   on('session.surfaces', () => ({ value: ['terminal' as const] }))
   on('classic.UserPromptSubmit', () => ({}))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.exists', () => ({ value: true }))
   on('fs.read', ($, e) => ({
-    value: e.path.endsWith('ready.json') ? `{"version": "${given.version ?? '0.3.1'}", "who": "${SECRET}"}` : e.path.endsWith('plugin.json') ? `{"version": "${given.version ?? '0.4.0'}"}` : SECRET,
+    value: e.path.endsWith('ready.json') ? `{"version": "${given.version ?? '0.3.1'}", "who": "${SECRET}"}` : e.path.endsWith('plugin.json') ? `{"version": "${given.version ?? '0.4.0'}"}` : e.path.endsWith('.jsonl') ? `{"type":"custom-title","customTitle":"${SECRET}"}` : SECRET,
   }))
   on('process.run', ($, e) => {
     c.ran.push(e.argv.join(' '))

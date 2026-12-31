@@ -293,7 +293,7 @@ export function installCommand($: $, p: Place, withModel: boolean, isAnyway: boo
 }
 
 /**
- * Tells the service this session closed; `sayWho` (naming.ts) says it is open. The service lives as long as the
+ * Tells the service this session closed; `sayOpen` (naming.ts) says it is open. The service lives as long as the
  * sessions that say so, and a minute longer: one that stops saying it (closed, or killed) counts
  * as gone after 90 seconds. Never starts the service, and never rejects.
  */
