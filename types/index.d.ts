@@ -94,6 +94,8 @@ export type Now = {
   chime: 'rise' | 'ripple' | 'chord' | 'off'
   micPause: boolean
   cues: boolean
+  /** Whether play and pause come first in the player, before the previous sentence. */
+  playFirst: boolean
   /** How a long reply is shown while read. Kept as last switched, in the player or a terminal's settings: no `/config` value stands behind it. */
   view: 'window' | 'whole'
 }

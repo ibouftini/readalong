@@ -40,6 +40,7 @@ const TAKES: { [K in PickName]: (value: unknown) => Now[K] | undefined } = {
   chime: oneOf(isChime),
   micPause: bool,
   cues: bool,
+  playFirst: bool,
   view: oneOf(isView),
 }
 const NAMES = Object.keys(TAKES) as PickName[]

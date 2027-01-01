@@ -165,6 +165,12 @@
       "title": "Say what is skipped",
       "description": "Code, tables, formulas and web addresses are shown but not read aloud. On says that one was passed over, in a word or two (code, 3 lines; table, 4 rows; link), and says a list item's number, or whether its box is ticked. Off passes over them in silence.",
       "default": true
+    },
+    "playFirst": {
+      "type": "boolean",
+      "title": "Play button first",
+      "description": "While a reply is read, keep play and pause first in the row of buttons, where the button that started the reading was, so pressing again in the same place pauses. Off puts the previous sentence first, so the play button moves once a reading starts. In the gear menu and /readalong, this is the Play button row, under Advanced.",
+      "default": true
     }
   }
 }

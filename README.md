@@ -154,9 +154,12 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **Follow along.** The sentence being read is highlighted, so you can look away for a moment and
   find your place again. To light up each word as it is spoken, pick **Word** under Follow in the
   gear menu. To make the text not read yet fainter, pick **Dim** under Unread.
-- **Player.** Above the reply, you can go to the previous or next sentence, pause, stop, and set the
+- **Player.** Above the reply, you can pause, go to the previous or next sentence, stop, and set the
   speed from 0.5x to 2x. After a pause or a change of speed, the current sentence is read again from
   its start.
+- **Play button.** Pause comes first, where the loudspeaker was, so if you pressed play by mistake,
+  press again in the same place. To have the previous sentence first instead, open **Advanced** in
+  the gear menu and pick **Can move** under Play button.
 - **Reading on.** If you stop a reading or send a message during it, readalong keeps the place. The
   loudspeaker becomes a play button that reads on from there, with a button beside it to start over.
   The place is kept until you close the session.
@@ -356,6 +359,7 @@ any other setting, so readalong cannot tell if you chose them.
 | `chimeSound` | `auto` | The chime: `rise`, `ripple`, `chord`, or `off`. `auto` is `rise` with `autoRead`, and `off` without. With `autoRead`, the chime plays before each answer, or alone for an answer that is ready while another is being read. Without, one you choose plays alone when an answer is ready or Claude is waiting for you, and a falling sound plays if Claude stops on an error |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
+| `playFirst` | `true` | While a reply is read, have play and pause first in the row of buttons, before the previous sentence. `false` has the previous sentence first |
 | `player` | `auto` | The program that plays the sound. `auto` uses the system's own; on Linux, the first of `pw-play`, `paplay`, `aplay`, `ffplay` that works |
 | `voice` | `heart` | The English voice: `heart`, `emma`, `michael`, or `other` |
 | `otherVoice` | | With `other`: a voice of your own speech server, such as `af_bella` on one with all of Kokoro's voices |

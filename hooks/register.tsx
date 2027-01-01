@@ -186,7 +186,7 @@ export const register: Register = (on, options) => {
   // which, so the person knows why, and how to have the same layout in every session.
   on('command.run', { command: PANEL }, async ($, e) => {
     // The classic layout's panel holds three more rows: the lines that say clicks do not work there.
-    const opened = await openPanel($, e.presentation.isFullscreen ? 24 : 27, false)
+    const opened = await openPanel($, e.presentation.isFullscreen ? 25 : 28, false)
     return opened?.isPlaced === false ? { text: `readalong: the panel could not open (${opened.reason})` } : {}
   })
 

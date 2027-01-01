@@ -57,7 +57,7 @@ async function litColour(
   return innermost === undefined ? undefined : (innermost.props.backgroundColor ?? 'none')
 }
 
-type Found = { props: Record<string, unknown>; text: string }
+type Found = { key?: string; props: Record<string, unknown>; text: string }
 type Drawing = {
   find: (q: { type?: string; key?: string; text?: string | RegExp }) => Promise<Found | undefined>
   findAll: (q: { type?: string; key?: string; text?: string | RegExp }) => Promise<Found[]>
@@ -67,6 +67,11 @@ type Drawing = {
 async function icons(ui: Drawing): Promise<string[]> {
   // The transparent pixels that lift each button have no name.
   return (await ui.findAll({ type: 'Svg' })).map(icon => String(icon.props.alt)).filter(alt => alt.trim() !== '')
+}
+
+/** The keys of the controls above a reply, in the order drawn: buttons, or in the editor, its menu closed, clear areas. */
+async function controls(ui: Drawing): Promise<Array<string | undefined>> {
+  return [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Markdown' })).filter(isClickArea)].map(found => found.key)
 }
 
 /** What the play/pause control shows: Pause, Resume or Loading. */
@@ -340,7 +345,7 @@ test('play reads the first sentence and lights it, then moves on by itself', SLO
   expect(host.said[0]).toBe('First sentence here. @1')
   expect(host.played).toEqual([heard(S1)])
   expect(await litColour(ui, S1)).toBe(YELLOW)
-  expect(await icons(ui)).toEqual(['Previous sentence', 'Pause', 'Next sentence', 'Stop reading', 'Settings', 'Slower', 'Faster'])
+  expect(await icons(ui)).toEqual(['Pause', 'Previous sentence', 'Next sentence', 'Stop reading', 'Settings', 'Slower', 'Faster'])
   expect(await ui.find({ type: 'Text', text: '1 / 3' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '1×' })).toBeDefined()
   // The next two sentences are made ahead, while the first plays.
@@ -442,6 +447,113 @@ test('next and previous move the highlight and the audio by a sentence', SLOW, a
   expect(await isIdle(ui)).toBe(true)
   await ui.unmount()
 })
+
+/** The player's controls in each order of its first two: play and pause first, or the previous sentence, as before this setting. */
+const PLAY_FIRST = ['read', 'previous', 'next', 'stop', 'settings', 'slower', 'faster']
+const PREVIOUS_FIRST = ['previous', 'read', 'next', 'stop', 'settings', 'slower', 'faster']
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  test(`a second press where the first one was pauses: play and pause come first in every state (${surface})`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    const host = fakeMachine(on, clock, { synthMs: 600 })
+    const ui = await $.ui.mount({ ...reply(), surface })
+    const pressFirst = async () => press(ui, String((await controls(ui))[0]))
+    expect(await controls(ui)).toEqual(['read', 'settings'])
+
+    await pressFirst()
+    expect([host.played, await controls(ui)]).toEqual([[], PLAY_FIRST]) // the voice loads
+    await clock.advance(600)
+    expect([host.played, await controls(ui)]).toEqual([[heard(S1)], PLAY_FIRST]) // it reads
+    await pressFirst()
+    await clock.advance(5000)
+    expect([host.played, await controls(ui)]).toEqual([[heard(S1)], PLAY_FIRST]) // paused
+
+    await pressFirst()
+    await clock.advance(1000)
+    expect(host.played).toEqual([heard(S1), heard(S1), heard(S2)])
+    await press(ui, 'stop')
+    // Stopped part way: what reads on is where pause was, and starting over comes after it.
+    expect(await controls(ui)).toEqual(['read', 'restart', 'settings'])
+    await pressFirst()
+    expect(await controls(ui)).toEqual(PLAY_FIRST)
+    await press(ui, 'previous')
+    await press(ui, 'stop')
+    expect(await controls(ui)).toEqual(['read', 'settings'])
+    await ui.unmount()
+  })
+
+  test(`with Can move, the player is as it was before this setting, in every state (${surface})`, { ...SLOW, options: { playFirst: false } }, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    const host = fakeMachine(on, clock, { synthMs: 600 })
+    const ui = await $.ui.mount({ ...reply(), surface })
+    expect(await controls(ui)).toEqual(['read', 'settings'])
+    await press(ui, 'read')
+    expect([host.played, await controls(ui)]).toEqual([[], PREVIOUS_FIRST]) // the voice loads
+    await clock.advance(600)
+    expect([host.played, await controls(ui)]).toEqual([[heard(S1)], PREVIOUS_FIRST]) // it reads
+    await press(ui, 'read')
+    expect(await controls(ui)).toEqual(PREVIOUS_FIRST) // paused
+    await press(ui, 'stop')
+    await ui.unmount()
+  })
+}
+
+test('the order of the buttons changes as it is picked, in the menu or the panel, and the reading goes on; it is remembered', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const CHOICES = ['Always first', 'Can move']
+  const ui = await $.ui.mount({ ...reply(), surface: 'desktop' })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  const player = async () => (await controls(ui)).slice(0, PLAY_FIRST.length)
+  await press(ui, 'read')
+  await press(ui, 'settings')
+  await press(ui, 'advanced:toggle')
+  expect([await player(), await chosen(ui, 'playFirst', CHOICES)]).toEqual([PLAY_FIRST, 'Always first'])
+  const before = { said: [...host.said], listed: [...host.listed] }
+
+  await press(ui, 'playFirst:Can move')
+  expect([await player(), await chosen(panel, 'playFirst', CHOICES)]).toEqual([PREVIOUS_FIRST, 'Can move'])
+  await press(panel, 'playFirst:Always first')
+  expect([await player(), await chosen(ui, 'playFirst', CHOICES)]).toEqual([PLAY_FIRST, 'Always first'])
+  await press(ui, 'playFirst:Can move')
+  // The sentence being said was neither stopped nor said again, and the next one follows it.
+  expect({ said: host.said, listed: host.listed }).toEqual(before)
+  expect([host.played, host.stops]).toEqual([[heard(S1)], 0])
+  await clock.advance(1000)
+  expect([host.played, await player()]).toEqual([[heard(S1), heard(S2)], PREVIOUS_FIRST])
+  await press(ui, 'stop')
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await press(ui, 'read')
+  expect(await controls(ui)).toEqual(PREVIOUS_FIRST)
+  await press(ui, 'stop')
+  await panel.unmount()
+  await ui.unmount()
+})
+
+for (const [what, configured, kept, order] of [
+  ['false in /config is used', false, undefined, PREVIOUS_FIRST],
+  ['Always first picked wins over false in /config', false, { value: true, configured: false }, PLAY_FIRST],
+  ['Can move picked wins over true in /config', true, { value: false, configured: true }, PREVIOUS_FIRST],
+  ['a change in /config wins over an earlier pick', false, { value: true, configured: true }, PREVIOUS_FIRST],
+] as const) {
+  test(`the order of the buttons: ${what}`, { ...SLOW, options: { playFirst: configured } }, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on, kept === undefined ? {} : { playFirst: kept })
+    fakeMachine(on, clock)
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...reply(), surface: 'desktop' })
+    await press(ui, 'read')
+    expect(await controls(ui)).toEqual([...order])
+    await press(ui, 'stop')
+    await ui.unmount()
+  })
+}
 
 test('pause stops the audio, keeps the place and lets the voice go; play says that sentence again', SLOW, async ($, on) => {
   const clock = mock.clock(on)
@@ -1478,13 +1590,14 @@ test('in the editor each name and each of its choices sit in boxes of one height
     alert: ['On', 'Off'],
     micPause: ['Pause', 'Ignore'],
     cues: ['Say', 'Silent'],
+    playFirst: ['Always first', 'Can move'],
   }
   for (const [key, words] of Object.entries(rows)) {
     for (const word of words) expect((await ui.find({ key: `level:${key}:${word}` }))?.props).toMatchObject(LEVEL)
   }
   // The names: as many boxes of that height, ten columns wide, as there are rows.
   const names = (await ui.findAll({ type: 'Box' })).filter(box => box.props.width === 10 && box.props.minHeight === LEVEL.minHeight)
-  expect(names.map(name => name.text)).toEqual(['Auto-read', 'Chime', 'Voice', 'Highlight', 'Colour', 'Follow', 'Unread', 'Alert', 'Microphone', 'Skipped', 'Own colour'])
+  expect(names.map(name => name.text)).toEqual(['Auto-read', 'Chime', 'Voice', 'Highlight', 'Colour', 'Follow', 'Unread', 'Alert', 'Microphone', 'Skipped', 'Play button', 'Own colour'])
   for (const name of names) expect(name.props).toMatchObject(LEVEL)
   await press(ui, 'settings')
   await ui.unmount()
@@ -2145,9 +2258,9 @@ test('the gear menu takes a colour by its code too; in a terminal, where a field
   const clock = mock.clock(on)
   mock.store(on)
   const host = fakeMachine(on, clock)
-  const opened: string[] = []
+  const opened: unknown[] = []
   on('ui.open', (_, e) => {
-    opened.push(e.id)
+    opened.push([e.id, e.rows])
     return { value: { isPlaced: true } }
   })
   const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
@@ -2162,7 +2275,7 @@ test('the gear menu takes a colour by its code too; in a terminal, where a field
   const shown = await $.ui.mount({ ...reply(), surface: 'terminal' })
   expect(await shown.find({ key: 'custom-color' })).toBeUndefined()
   await press(shown, 'custom:open')
-  expect(opened).toEqual(['readalong'])
+  expect(opened).toEqual([['readalong', 25]])
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
   expect((await panel.find({ key: 'custom-color' }))?.props).toMatchObject({ autoFocus: true, placeholder: 'Click, then #FFB3C7' })
   // Opened by its command, the panel starts at its top.
@@ -2291,7 +2404,7 @@ test('/readalong asks for room for the classic layout\'s extra lines', SLOW, asy
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 200 } })
   await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   await clock.settle()
-  expect(asked).toEqual([24, 27])
+  expect(asked).toEqual([25, 28])
 })
 
 test('when a reading ends by itself, the panel lets it go', SLOW, async ($, on) => {
