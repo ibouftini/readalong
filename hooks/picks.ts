@@ -56,28 +56,28 @@ const configuredOf = <K extends PickName>(s: Settings, name: K) => (name === 'vi
  */
 type Kept = { value?: unknown; configured?: unknown; defaults?: unknown } | undefined
 
-/** The set of defaults now; picks kept up to 0.3.1 name none. */
-const DEFAULTS = 2
+/** The set of defaults now; picks kept up to 0.3.1 name none, and those of 0.4.0 name 2. */
+const DEFAULTS = 3
 
-/** The defaults up to 0.3.1 of the settings whose default is `auto` since. */
-const FORMER: { [K in PickName]?: Now[K] } = { chime: 'rise', unread: 'dim' }
+/** What the default was before of each setting whose default is `auto` now, and since which set of them. */
+const FORMER: { [K in PickName]?: { value: Now[K]; since: number } } = { chime: { value: 'rise', since: 2 }, unread: { value: 'dim', since: 2 }, alert: { value: false, since: 3 } }
 
 /**
  * Whether `/config` holds no choice of a setting: `auto`, or its former default, which VS Code's
  * form stored there with whatever else was changed. No one can tell that from one set on purpose.
  */
-const isUnchosen = (s: Settings, name: 'chime' | 'unread') => s[name] === 'auto' || s[name] === FORMER[name]
+const isUnchosen = (s: Settings, name: 'chime' | 'unread') => s[name] === 'auto' || s[name] === FORMER[name]?.value
 
-/** Whether a pick was made up to 0.3.1, of a setting whose default has changed since. */
-const isFormer = (name: PickName, kept: Kept) => FORMER[name] !== undefined && kept?.defaults === undefined
+/** Whether a pick was made of a setting whose default has changed since. */
+const isFormer = (name: PickName, kept: Kept) => Number(kept?.defaults ?? 1) < (FORMER[name]?.since ?? 0)
 
 /**
- * Whether a pick stands: no other value was set in `/config` since it was made. One of up to 0.3.1
- * made with nothing set there names the former default.
+ * Whether a pick stands: no other value was set in `/config` since it was made. One made before the
+ * default changed, with nothing set there, names the former default.
  */
 function stands(s: Settings, name: PickName, kept: Kept): boolean {
   const configured = configuredOf(s, name)
-  return kept?.configured === configured || (isFormer(name, kept) && kept?.configured === FORMER[name] && configured === 'auto')
+  return kept?.configured === configured || (isFormer(name, kept) && kept?.configured === FORMER[name]?.value && configured === 'auto')
 }
 
 /** Keeps a pick with the configured value it was made under. */
@@ -113,7 +113,8 @@ async function formerChime($: $, s: Settings): Promise<Chime | undefined> {
 /**
  * What is in force, with `picked` over the configured values. The chime, while none was ever
  * chosen, goes with auto-read: Rise before an answer that is read, and none where nothing is, so a
- * sound that comes by itself is always one the person asked for. The text not read yet goes with
+ * sound that comes by itself is always one the person asked for. So does the alert: on where answers
+ * are read, as silence there would say that Claude works on. The text not read yet goes with
  * the highlight: plain, but dim where nothing else shows the place.
  */
 function inForce(s: Settings, picked: Partial<Now>): Now {
@@ -123,6 +124,7 @@ function inForce(s: Settings, picked: Partial<Now>): Now {
     if (value !== undefined) now[name] = value
   }
   if (picked.chime === undefined && isUnchosen(s, 'chime')) now['chime'] = now['autoRead'] === true ? 'rise' : 'off'
+  if (now['alert'] === 'auto') now['alert'] = now['autoRead'] === true
   if (picked.unread === undefined && isUnchosen(s, 'unread')) now['unread'] = now['highlight'] === 'off' ? 'dim' : 'plain'
   return now as Now
 }
@@ -140,7 +142,12 @@ export async function settingsNow($: $, s: Settings): Promise<Now> {
 export async function settingNow<K extends PickName>($: $, s: Settings, name: K): Promise<Now[K]> {
   const kept = await keptPick($, s, name)
   if (kept !== undefined) return kept
-  return inForce(s, name === 'chime' ? { autoRead: await settingNow($, s, 'autoRead') } : {})[name]
+  return inForce(s, name === 'chime' || name === 'alert' ? { autoRead: await settingNow($, s, 'autoRead') } : {})[name]
+}
+
+/** The chime that calls over another session's reading: the one in force, or Rise where none was ever chosen. */
+export async function callingChime($: $, s: Settings): Promise<Chime> {
+  return (await keptPick($, s, 'chime')) ?? inForce(s, { autoRead: true }).chime
 }
 
 /**

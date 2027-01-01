@@ -68,7 +68,7 @@ test('what is skipped is named, in the language read, by the sentence before it'
   ].join('\n')
   const told = parse(reply, undefined, true)
   expect(told.sentences.map(s => s.speech)).toEqual([
-    'To finish, run this: Code, 2 lines.',
+    'To finish, run this: Commands to run, 2 lines.',
     'See link now. Table, 2 rows.',
     '1: First',
     '2: Done: Second',
@@ -87,6 +87,24 @@ test('what is skipped is named, in the language read, by the sentence before it'
   ])
   // Nothing but code: nothing to read, so nothing to say.
   expect(speech('```\nok\n```')).toEqual([])
+})
+
+test('a code block is named by its language, and a shell\'s as commands to run', () => {
+  const cue = (mark: string, code = 'a\nb\nc', before = 'See this:') => parse(`${before}\n\n\`\`\`${mark}\n${code}\n\`\`\``, undefined, true).sentences[0]!.speech.slice(before.length + 1)
+  expect(cue('ts')).toBe('3 lines of TypeScript.')
+  expect(cue('python title="a.py"', 'x = 1')).toBe('1 line of Python.')
+  expect(cue('c++')).toBe('3 lines of C++.')
+  for (const mark of ['', 'text', 'diff', 'mermaid']) expect(cue(mark)).toBe('Code, 3 lines.')
+  // A comment, and a line that goes on from the one before, are no commands of their own.
+  expect(cue('bash', 'npm test')).toBe('A command to run.')
+  expect(cue('sh', '# First\n\ndocker run \\\n  --rm app')).toBe('A command to run.')
+  expect(cue('bash')).toBe('Commands to run, 3 lines.')
+  expect(cue('bash', '#!/bin/bash\nset -e')).toBe('2 lines of shell.')
+
+  const french = 'Voici le résultat de la commande que vous avez demandée:'
+  expect(cue('ts', undefined, french)).toBe('3 lignes de TypeScript.')
+  expect(cue('bash', 'npm test', french)).toBe('Une commande à lancer.')
+  expect(cue('ts', undefined, 'Hier ist die Datei, die ich für dich geändert habe:')).toBe('3 Zeilen TypeScript.')
 })
 
 test('lines with bars and no rule under them are text, not a table', () => {
@@ -132,6 +150,38 @@ test('a long sentence is cut at the clause nearest its middle', () => {
     'This sentence is long enough to be split because it keeps going for quite a while,',
     'and then it goes on further still with more and more words until it is too long to wait for.',
   ])
+})
+
+test('the first sentence of a reply, when it is long, is read in two pieces, lit one after the other', () => {
+  const pieces = (markdown: string, voice?: 'own', saysSkips?: boolean) => {
+    const { blocks, sentences } = parse(markdown, voice, saysSkips)
+    return sentences.map(s => blocks[s.block]!.runs.map(run => run.text).join('').slice(s.start, s.end))
+  }
+  const long = 'I looked at the cache and found two separate problems, and both of them come from last week.'
+  const cut = ['I looked at the cache and found two separate problems,', 'and both of them come from last week.']
+  expect(pieces(`${long} ${long}`)).toEqual([...cut, long])
+  // The same where what is skipped is said, and with a voice of one's own.
+  expect(pieces(`${long} ${long}`, undefined, true)).toEqual([...cut, long])
+  expect(pieces(`${long} ${long}`, 'own')).toEqual([...cut, long])
+  expect(said(long)).toEqual(cut)
+  expect(pieces(`# Result\n\n${long}`)).toEqual(['Result', long])
+
+  const { blocks, sentences } = parse(long)
+  const lights = sentences.map(s => wordsOf(blocks[0]!, s).map(([from, to]) => long.slice(from, to)).join(' '))
+  expect(lights).toEqual(['I looked at the cache and found two separate problems', 'and both of them come from last week'])
+})
+
+test('a first sentence stays whole where it is short, or has no good place to be cut', () => {
+  for (const text of [
+    'I looked at the cache, and both of the problems come from last week.',
+    // No pause at all; one that leaves too short a piece; and those within brackets, quotation marks, code and a date.
+    'I looked at the cache and found two separate problems and both of them come from last week.',
+    'Done, and both of the separate problems that I found in the cache come from the last week.',
+    'I looked at the cache of the page (the old one, the new one and the shared one) for problems.',
+    'I looked at the cache and it says “the page is old, so it is made again” for both problems.',
+    'I looked at the cache of the page and ran `check oldPage, newPage, sharedPage` for problems.',
+    'Both of the problems come from the change of November 12, 2026 and from the one made after it.',
+  ]) expect(parse(text).sentences.map(s => [s.start, s.end])).toEqual([[0, text.replace(/`/g, '').length]])
 })
 
 test('text is made easier to say', () => {

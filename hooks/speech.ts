@@ -6,7 +6,7 @@
 // "dollar x two dollar". The wording follows the scientific-reader conventions where they apply
 // ("x squared", "x i" for a subscript, "big O of n"). The rules are mechanical and careful: one
 // that cannot tell what a mark means leaves it alone, since the voice already reads most symbols
-// (≤, ±, %, °C), acronyms, camelCase and snake_case well.
+// (≤, ±, %, °C), camelCase, snake_case, and acronyms inside a sentence well.
 //
 // The rules are the same in every language readalong reads; the words they put in place of a
 // mark are that language's (words.ts): "reader.ts:42" is "reader dot ts, line 42" in an English
@@ -28,7 +28,7 @@ const EXTENSIONS =
   'css|scss|html|xml|svg|png|jpg|jpeg|gif|webp|pdf|wav|mp3|mp4|onnx|npz|bin|log|env|ini|cfg|conf|' +
   'rs|go|java|kt|c|h|cpp|hpp|cs|rb|php|swift|sql|vue|svelte|lua|r|tex|bib'
 
-/** How a person calls a file of each kind, to stand in for a name too long to say. */
+/** How a person calls a file of each kind, to stand in for a name too long to say; and the code in a block. */
 const KINDS: Record<string, string> = {
   ts: 'TypeScript', tsx: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript',
   cjs: 'JavaScript', json: 'JSON', jsonl: 'JSON', md: 'Markdown', mdx: 'Markdown', py: 'Python',
@@ -37,6 +37,34 @@ const KINDS: Record<string, string> = {
   xml: 'XML', svg: 'SVG', png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image',
   pdf: 'PDF', wav: 'audio', mp3: 'audio', mp4: 'video', log: 'log', lock: 'lock', rs: 'Rust',
   go: 'Go', java: 'Java', rb: 'Ruby', php: 'PHP', sql: 'SQL', tex: 'LaTeX', onnx: 'model',
+}
+
+/** The languages a code block may be in, among those kinds, and those that no kind above names. */
+const CODE_KINDS = /^(?:TypeScript|JavaScript|Python|JSON|YAML|TOML|CSS|HTML|XML|SVG|Markdown|Rust|Go|Java|Ruby|PHP|SQL|LaTeX)$/
+const MORE_CODE = new Map(Object.entries({
+  c: 'C', h: 'C', cpp: 'C++', 'c++': 'C++', cs: 'C sharp', csharp: 'C sharp', kt: 'Kotlin', kotlin: 'Kotlin', swift: 'Swift',
+  golang: 'Go', jsonc: 'JSON', vue: 'Vue', svelte: 'Svelte', lua: 'Lua', r: 'R', graphql: 'GraphQL',
+}))
+const SHELL = /^(?:sh|bash|zsh|fish|shell|ps1|powershell|pwsh|bat|cmd)$/
+
+export type CodeIn = { name: string } | { commands: 'one' | 'several' }
+
+/**
+ * What a code block holds, from the word after its backquotes: the language's name as it is said;
+ * or, in a shell's block, whether it is one command to run or several, where a script that begins
+ * with "#!" is a file's. Undefined where the word is missing or not known.
+ */
+export function codeIn(mark: string, lines: readonly string[]): CodeIn | undefined {
+  const word = mark.toLowerCase()
+  if (SHELL.test(word)) {
+    if (/^\s*#!/.test(lines[0] ?? '')) return { name: 'shell' }
+    // A line that goes on from the one before, a comment and a blank are no commands of their own.
+    const commands = lines.filter((line, i) => /^\s*[^\s#]/.test(line) && !/[\\`^]\s*$/.test(lines[i - 1] ?? ''))
+    return commands.length === 0 ? undefined : { commands: commands.length === 1 ? 'one' : 'several' }
+  }
+  const kind = KINDS[word] ?? Object.values(KINDS).find(name => name.toLowerCase() === word)
+  const name = MORE_CODE.get(word) ?? (kind !== undefined && CODE_KINDS.test(kind) ? kind : undefined)
+  return name === undefined ? undefined : { name }
 }
 
 const GREEK = [
@@ -85,10 +113,21 @@ export function nameGreek(text: string): string {
 /** A lone "a" as the letter: the voice reads it as the article, and "eh" as the letter. In a path it is a folder's name. */
 const spellA = (text: string) => text.replace(/(?<![\w'/-])[aA](?![\w'/])/g, 'eh')
 
+/** The dashes of an option: "--verbose", "-v". Not a number's minus, nor what stands between two words. */
+const OPTION = /(?<![^\s"'`([{|,])--?(?=[A-Za-z])/g
+/** A slash command, alone or with what it is given: "/readalong", "/model opus". A path of one folder, "/tmp", is written alike. */
+const COMMAND = /^\s*\/(?=[A-Za-z][\w:-]*(?:\s|$))/
+
+/** An option with its dashes said once, as the word `dash` holds: "dash verbose". */
+export const sayOptions = (code: string, dash = 'dash') => code.replace(OPTION, `${dash} `)
+
 /** A code span: its operators as words, `run()` as "run", a variable `a` as the letter. In English, in every sentence. */
 export function sayCode(code: string): string {
-  return code
-    .trim()
+  return sayOptions(code.trim())
+    // What ✅ and ❌ mean is said in a sentence; in code they are only characters.
+    .replace(SIGNS, ' ')
+    .replace(/^↩[\ufe0e\ufe0f]?$/, 'Return')
+    .replace(COMMAND, 'slash ')
     .replace(/(?<![\w'/-])a(?![\w'/])/g, 'eh')
     .replace(/^([\w.$]+)\(\)$/, '$1')
     // awk's and the shell's "$1" is a field or an argument, not a price.
@@ -253,7 +292,41 @@ function sayPath(token: string, at: number, whole: string, w: Words, twins: Twin
  * said in English.
  */
 export function isFileLike(code: string): boolean {
-  return /[\\/]/.test(code) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim()) || HASH_ALONE.test(code.trim()) || /^[\ufdd0\ufdd1]+$/.test(code)
+  return (/[\\/]/.test(code) && !COMMAND.test(code)) || new RegExp(`\\.(?:${EXTENSIONS})(?::\\d+(?:[-–]\\d+)?(?::\\d+)?)?$`, 'i').test(code.trim()) || HASH_ALONE.test(code.trim()) || /^[\ufdd0\ufdd1]+$/.test(code)
+}
+
+/** ✅, ❌ and ⚠️, with their plain forms, one or several of the same in a row. */
+const SIGNS = /([✅✓✔❌✗✘⚠])[\ufe0e\ufe0f]?(?:\s*\1[\ufe0e\ufe0f]?)*/gu
+
+/**
+ * ✅, ❌ and ⚠️ by what they are called, which is so whatever they mean: done or right, failed or
+ * not to be done. Set apart from the words beside them, or "✅ Login" would ask to check it. Not
+ * said before the same word: "⚠️ Warning: …".
+ */
+function saySigns(text: string, { signs }: Words): string {
+  return text.replace(SIGNS, (found: string, sign: string, at: number, whole: string) => {
+    const word = '✅✓✔'.includes(sign) ? signs.check : sign === '⚠' ? signs.warning : signs.cross
+    const before = whole.slice(Math.max(0, at - 20), at).trimEnd()
+    const after = whole.slice(at + found.length, at + found.length + 20).trimStart()
+    if (after.toLowerCase().startsWith(word.toLowerCase())) return ' '
+    const isAtHead = before === '' || /[,;:.!?…|/(–—-]$/.test(before)
+    const pause = /^[/|]/.test(after) ? ',' : !/^[\p{L}\p{N}"'“‘«([$~#.@-]/u.test(after) ? '' : isAtHead ? ':' : ','
+    return `${isAtHead ? ' ' : ', '}${before === '' ? `${word[0]!.toUpperCase()}${word.slice(1)}` : word}${pause} `
+  })
+}
+
+/** The Mac's key signs, in the order of a language's `keys`. */
+export const KEY_SIGNS = '⌘⌥⌃⇧↩'
+/** What comes before ↩ where it is a key: another key's sign, or a word for pressing one, in the languages read. Elsewhere it is the way back from a footnote, or an emoji. */
+const BEFORE_ENTER = /(?:[⌘⌥⌃⇧][^.!?]*|(?<!\p{L})(?:press|hit|tap|appuy|touche|presion|puls|tecla|prem|tasto|drück|taste|druk|toets)\p{L}*(?:\s+[^\s.!?]+){0,3}\s+["'“«(]?)$/iu
+
+/** The Mac's keys by name: "⌃⌥P" is "Control Option P", and so is "⌃+⌥+P". */
+function sayKeys(text: string, { keys }: Words): string {
+  return text
+    .replace(/↩[\ufe0e\ufe0f]?/g, (sign: string, at: number, whole: string) =>
+      BEFORE_ENTER.test(whole.slice(Math.max(0, at - 80), at)) || /^\s(?:key|toets)\b/.test(whole.slice(at + sign.length)) ? ` ${keys[4]} ` : ' ',
+    )
+    .replace(/([⌘⌥⌃⇧])\ufe0e?(?:\s?[+-]\s?(?=[\p{L}\p{N}⌘⌥⌃⇧]))?/gu, (_, sign: string) => ` ${keys[KEY_SIGNS.indexOf(sign)]} `)
 }
 
 /** A commit's hash: seven hexadecimal digits or more, letters and figures both. */
@@ -525,7 +598,7 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
   // An equation is English, and said already: held aside, so no rule below reads "2x" in it as "2 times".
   const equation = (words: string) => hold(held, words)
   const isOnlyHash = (text.match(HASH) ?? []).length === 1
-  let said = text
+  let said = sayKeys(saySigns(text, w), w)
     .replace(/\p{Extended_Pictographic}️?/gu, ' ')
     // "p < .05": the voice does not say a point with no figure before it.
     .replace(/(?<=^|[\s(=<>≤≥≈~±+–-])\.(?=\d+(?![\p{L}\p{N}_]|\.\d))/gu, '0.')
@@ -600,27 +673,46 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
       return named === undefined ? whole : `${count} ${several(count, named)}`
     })
   // A replacement that is a string holds no "$1" of its own: a function gives it as it is.
-  for (const [short, full] of w.short) said = said.replace(short, typeof full === 'string' ? () => full : full)
+  for (const [short, full] of [...w.short, ...(w.respelled ?? [])]) said = said.replace(short, typeof full === 'string' ? () => full : full)
   said = said
     .replace(/\s*(?:->|=>|[→⟶⇒])\s*/g, ` ${w.arrow} `)
     .replace(/\s+&\s+/g, ` ${w.and} `)
     .replace(/~(?=\d)/g, `${w.about} `)
     // An aside in parentheses is said between commas: the voice pauses at a comma, not a bracket.
     .replace(/(^|\s)\(([^()]{1,100})\)/g, '$1, $2,')
-  const released = release(
-    // A capital A after the first word is a letter, not the article: "Let A be".
-    (w.letterA === undefined ? said : said.replace(/(?<=[^\s.?!:]\s+)A(?=$|[\s,;:.?!)])/g, w.letterA))
-      // A mark goes back against its word; one that begins an operator (!=) does not.
-      .replace(/\s+([,;:!?]|\.(?![\p{L}\p{N}]))(?!=)/gu, '$1')
-      .replace(/([,;:])(?:\s*[,;:])+/g, '$1')
-      .replace(/,(?=[.!?])/g, '')
-      .replace(/^[\s,;:]+/, '')
-      .replace(/\s+/g, ' ')
-      .trim(),
-    held,
-  )
+  // A capital A after the first word is a letter, not the article: "Let A be".
+  said = (w.letterA === undefined ? said : said.replace(/(?<=[^\s.?!:]\s+)A(?=$|[\s,;:.?!)])/g, w.letterA))
+    // A mark goes back against its word; one that begins an operator (!=) does not.
+    .replace(/\s+([,;:!?]|\.(?![\p{L}\p{N}]))(?!=)/gu, '$1')
+    .replace(/([,;:])(?:\s*[,;:])+/g, '$1')
+    .replace(/,(?=[.!?])/g, '')
+    .replace(/^[\s,;:]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const released = release(spellAlone(said, w), held)
   // In an English sentence all of it is English: nothing to tell apart.
   return language === 'en' ? { speech: released.speech, english: [] } : released
+}
+
+/**
+ * Names said by letters, which the voice reads as words where they stand alone: "CI" as "sigh",
+ * "CLI" as "kly", "QA" as "kah". Each was found by its sounds. A list, as JSON, CORS, NOT and RAM
+ * are words in capitals too.
+ */
+const BY_LETTERS =
+  /(?<![\p{L}\p{N}_])(ABI|ACL|ADR|ALB|APM|AST|AWS|BI|CI|CLI|EBS|EC2|ECS|EDA|EFS|EKS|ELB|EOD|EOF|EOL|ERD|ERP|ESM|ETA|ETL|FAQ|GA|IAM|ICU|IDE|IO|IOT|IPC|ISR|OOM|OOP|ORM|OSS|OTA|OTP|PII|POC|QA|ROI|SEO|SLI|SLO|SME|UA|UAC|UAT|UID|URI|UTM|UX|YTD)(s?)(?![\p{L}\p{N}_])/gu
+
+/**
+ * Those names spelled, "C-L-I", in each clause where the voice would read them as words: it takes
+ * capitals for an abbreviation only beside more than three small letters, and as many as there are
+ * capitals. Elsewhere it says them right already. What is held aside is said on its own.
+ */
+function spellAlone(text: string, w: Words): string {
+  return text.replace(/(?:[^.,;:!?…—–\ue000-\uf8ff]|[.,:](?=\S))+/gu, clause => {
+    const small = (clause.match(/\p{Ll}/gu) ?? []).length
+    if (small > 3 && small >= (clause.match(/\p{Lu}/gu) ?? []).length) return clause
+    return clause.replace(BY_LETTERS, (_, name: string, s: string) => `${[...name].map((letter, i) => (letter === 'A' && i > 0 && i < name.length - 1 ? (w.letterA ?? letter) : letter)).join('-')}${s === '' ? '' : "'s"}`)
+  })
 }
 
 /** What a sentence says, without which of its words are English. */

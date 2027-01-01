@@ -310,6 +310,19 @@ test('the answer waits for the sentence being heard, not for the update, nor for
   expect(host.toasts).toEqual([])
 })
 
+test('an update gives way at the end of a sentence, never between the two pieces of a long first one', ALL, async ($, on) => {
+  const clock = mock.clock(on)
+  const host = fakeMachine(on, clock)
+  await begin($)
+  const pieces = ['I looked at the page and at all of its tests this morning,', 'and both of the faults come from the same old change.']
+  await update($, host, `${pieces.join(' ')} Now the fix.`)
+  await clock.advance(500)
+  expect(host.played).toEqual(pieces.slice(0, 1))
+  await answer($, host)
+  await clock.advance(6000)
+  expect(host.played).toEqual([...pieces, 'rise', A1, A2])
+})
+
 test('the answer is read once, after the updates; an update that ends the turn is not read again', ALL, async ($, on) => {
   const clock = mock.clock(on)
   const host = fakeMachine(on, clock)
@@ -348,7 +361,7 @@ test('the answer is read once, after the updates; an update that ends the turn i
   expect(host.played).toEqual([U3, 'rise', U3])
 })
 
-test('an alert due during an update is said after its sentence, its last one too, before what comes next', { ...ALL, options: { ...ALL.options, alert: true } }, async ($, on) => {
+test('an alert due during an update is said after its sentence, its last one too, before what comes next', { ...ALL, options: { ...ALL.options, alertMode: 'on' } }, async ($, on) => {
   const clock = mock.clock(on)
   const host = fakeMachine(on, clock)
   on('session.state', (_, e) => ({ status: e.status }))
@@ -491,17 +504,32 @@ test('a microphone ends the update, and none is read while it records; the next 
   expect(host.toasts).toEqual([])
 })
 
-test('while another session is heard, updates are passed over: no chime, no toast', { ...SLOW, options: ALL.options }, async ($, on) => {
+test('while another session is heard, updates are passed over: no chime, no toast, and nothing told of them after', { ...SLOW, options: ALL.options }, async ($, on) => {
   const clock = mock.clock(on)
   const host = fakeMachine(on, clock, { otherHeard: true })
   await begin($)
   await update($, host, U1)
   await clock.advance(2000)
-  expect([host.played, host.toasts]).toEqual([[], []])
   host.otherEnds()
+  await clock.advance(20_000)
+  expect([host.played, host.toasts]).toEqual([[], []])
   await update($, host, U2)
   await clock.advance(2000)
   expect(host.played).toEqual([U2])
+})
+
+test('an answer that waits to be told of still does after an update that could not be read either', ALL, async ($, on) => {
+  const clock = mock.clock(on)
+  const host = fakeMachine(on, clock, { otherHeard: true })
+  await answer($, host)
+  await clock.advance(1000)
+  // Claude goes on by itself, as after a background task.
+  await begin($, 'turn-2')
+  await write($, host, response([U1]), { turnId: 'turn-2' })
+  await clock.advance(10_000)
+  host.otherEnds()
+  await clock.advance(7000)
+  expect(host.played).toEqual(['rise (over)', 'The answer is ready.'])
 })
 
 test('an update in a language with no voice is passed over, with no toast', ALL, async ($, on) => {

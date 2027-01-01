@@ -88,7 +88,7 @@ export async function drawPanel(
         <Text dimColor tabular>{`sentence ${playing.index + 1} of ${playing.count}`}</Text>
       </Box>
       <Box paddingLeft={11}>
-        <Text italic>{said?.speech}</Text>
+        <Text italic>{said?.shown ?? said?.speech}</Text>
       </Box>
     </Box>
   ) : (

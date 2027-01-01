@@ -5,7 +5,7 @@ import { sayable } from '../hooks/naming'
 
 const SLOW = { timeoutMs: 30_000 }
 const AUTO = { ...SLOW, options: { autoRead: true, chimeSound: 'off' } }
-const ALERT = { ...SLOW, options: { alert: true } }
+const ALERT = { ...SLOW, options: { alertMode: 'on' } }
 const ROOT = '/home/u/code/shop-steady'
 const TRANSCRIPT = '/home/u/.claude/projects/shop/1.jsonl'
 
@@ -99,7 +99,7 @@ async function waits($: Engine, clock: MockClock) {
 const titled = (title: string) => JSON.stringify({ type: 'ai-title', aiTitle: title, sessionId: '1' })
 const renamed = (title: string) => JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: '1' })
 
-test('with one session open, no name is said, before an answer or in an alert', { ...SLOW, options: { ...AUTO.options, alert: true } }, async ($, on) => {
+test('with one session open, no name is said, before an answer or in an alert', { ...SLOW, options: { ...AUTO.options, alertMode: 'on' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await answers($, clock)
@@ -201,15 +201,15 @@ test('an alert names the session each time, though it was the last heard', ALERT
   await $.session.state({ status: 'busy' })
   v.titles = [renamed('Rome-tour')]
   await waits($, clock)
-  expect(v.heard).toEqual(['In Login redirect loop, Claude is waiting for your OK to run git.', 'In Rome tour, Claude is waiting for your OK to run git.'])
+  expect(v.heard).toEqual(['In session Login redirect loop, Claude is waiting for your OK to run git.', 'In session Rome tour, Claude is waiting for your OK to run git.'])
 })
 
-test('the name goes to the voice alone, to be said: to no command, toast or other request', { ...SLOW, options: { ...AUTO.options, alert: true } }, async ($, on) => {
+test('the name goes to the voice alone, to be said: to no command, toast or other request', { ...SLOW, options: { ...AUTO.options, alertMode: 'on' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock, { others: 1, root: '/home/u/code/zanzibar', titles: [titled('Quagga')] })
   await answers($, clock)
   await waits($, clock)
-  expect(v.heard).toEqual(['Quagga.', 'All is done.', 'In Quagga, Claude is waiting for your OK to run git.'])
+  expect(v.heard).toEqual(['Quagga.', 'All is done.', 'In session Quagga, Claude is waiting for your OK to run git.'])
   expect(v.told.length).toBeGreaterThan(0)
   expect(v.told.filter(told => /zanzibar|quagga/i.test(told))).toEqual([])
 })

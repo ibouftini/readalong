@@ -34,7 +34,7 @@ Before you start, check that you have:
   `claude update` to update it.
 - **Git**, because Claude Code downloads plugins from GitHub with it. Run `git --version` to check.
   [Without Git](#without-git), you can still install from a download.
-- **Room for the voice.** It is a one-time download of about 400 MB and takes about 800 MB on disk.
+- **Room for the voice.** It is a one-time download of about 400 MB and takes about 500 MB on disk.
   While it runs, it uses about 800 MB of memory.
 
 **In a terminal**, run this command inside Claude Code:
@@ -140,7 +140,7 @@ marketplace.
 
 The voice sits in one folder, `~/.claude/plugins/data/readalong-readalong`. When you uninstall the
 plugin, Claude Code may ask what to do with its saved data: choose to delete it, and the voice goes
-too. If you keep it, about 800 MB stays. If the voice is running at that moment, it stops within a
+too. If you keep it, about 500 MB stays. If the voice is running at that moment, it stops within a
 few seconds. Outside that folder, readalong makes only short sound clips in your temporary folder,
 which it deletes when it stops, and a small file with the settings you picked, in
 `~/.claude/plugins/store`. readalong never changes your shell settings, installs system packages, or
@@ -166,7 +166,8 @@ Two things stay because you added them yourself: the marketplace entry in Claude
   readalong remembers that choice. In a terminal, it is also under **Advanced** in the settings.
 - **Auto-read.** Pick **Answers** in the gear menu to have each answer read when Claude finishes it.
   A short chime plays first. An answer that finishes while you listen to another one does not cut it
-  off: you hear its chime, and you can play it afterwards. An answer with nothing to read, such as one
+  off: you hear its chime, and you can play it afterwards. If the other one is in another session, the
+  voice then says "In session shop, the answer is ready." An answer with nothing to read, such as one
   that is only code, has its chime alone.
 - **While Claude works.** Pick **All** under Auto-read to also hear what Claude writes between two
   steps, such as "I found the bug, now fixing it". These updates have no chime. If Claude writes
@@ -179,17 +180,19 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **Chime without auto-read.** With auto-read off, pick a chime to hear it alone when an answer is
   ready, and when a permission prompt or a question is waiting for you. So if you work in several
   sessions at once, you hear that one of them needs you. The chime is the same for every session: it
-  does not say which one. If **Alert** is on, the voice tells you about prompts instead.
-- **Alert.** To be called when Claude is waiting for you, open **Advanced** in the gear menu and turn
-  **Alert** on. When a permission prompt or a question opens, the voice says so within a few seconds:
+  does not say which one. If **Alert** is on, the voice tells you about prompts instead. It also reads
+  out the question of an English answer that ends by asking you to decide: "In session shop, Claude asks:
+  Shall I delete it?"
+- **Alert.** This calls you when Claude is waiting for you. Until you pick, it is on with auto-read on,
+  and off with auto-read off: to change it, open **Advanced** in the gear menu. When a permission prompt or a question opens, the voice says so within a few seconds:
   "Claude is waiting for your OK to run git." It stops as soon as you answer. If you don't, it calls
   once more after 5 minutes, and no more after that.
 - **What an alert says.** Only the name of the program, file or connector, never the rest of a command,
   so read the prompt before you accept. If a command does more than run one program, you just hear "to
   run a command". A short question is read out, in its own language. When several sessions are open,
-  the alert starts by saying which one: "In shop, Claude is waiting". It never talks over a
+  the alert starts by saying which one: "In session shop, Claude is waiting". It never talks over a
   reading: it comes between two sentences, or once another session's reading or your microphone is
-  done.
+  done. Over another session's reading, the chime rings at once, unless you turned it off.
 - **When Claude stops on an error.** With auto-read or **Alert** on, the voice says so: "Claude has
   reached a limit." or "Claude's answer was cut off. Write continue to get the rest." With only a
   chime on, you hear a short falling sound instead of the chime. You are told once, until Claude
@@ -205,12 +208,14 @@ Two things stay because you added them yourself: the marketplace entry in Claude
 - **What is read.** File paths, line numbers, dates, prices, units and simple maths are read as words.
   Links are read by their text. A key or a password that readalong recognises is said as "a key" or "a
   password", and one it does not recognise is read aloud. Code blocks, tables, formulas on their own
-  lines (`$$ … $$`) and web addresses are skipped, and the voice says so in a word or two: "code, 3
-  lines", "table, 4 rows", "link". It also says the numbers of a list, and "done" or "to do" for a
+  lines (`$$ … $$`) and web addresses are skipped, and the voice says so in a word or two: "3 lines
+  of Python", "table, 4 rows", "link". It also says the numbers of a list, and "done" or "to do" for a
   checkbox. To skip in silence, open **Advanced** in the gear menu and pick **Silent** under Skipped.
 - **Microphone.** Sending a message stops the reading. A program that starts using your microphone,
-  for dictation or a call, pauses it, and play goes on from the same sentence. An answer that
-  finishes during that time is not read automatically, but its loudspeaker button still works. Some
+  for dictation or a call, pauses it, and play goes on from the same sentence. If the microphone is
+  free again within a second, the reading goes on by itself. An answer that
+  finishes while it is in use is not read automatically, but its loudspeaker button still works: a
+  message says so, and the voice says "The answer is ready." once the microphone is free. Some
   apps, especially AI tools, listen on their own: if your readings keep pausing when you are not
   speaking, open **Advanced** in the gear menu and pick **Ignore** under Microphone.
 - **Microphone on macOS.** On macOS 14.2 or later, Siri does not pause the reading. Apple's own
@@ -352,7 +357,7 @@ any other setting, so readalong cannot tell if you chose them.
 | `customColor` | | With `custom`: a hex code, `#RRGGBB` or `#RGB`, such as `#FFB3C7` |
 | `autoRead` | `false` | Read each answer when Claude finishes it |
 | `readUpdates` | `false` | With `autoRead`, also read what Claude writes between two steps while it works |
-| `alert` | `false` | Say aloud that Claude is waiting, when a permission prompt or a question opens |
+| `alertMode` | `auto` | Say aloud that Claude is waiting, when a permission prompt or a question opens: `on`, `off`, or `auto`, which is `on` with `autoRead`, and `off` without |
 | `chimeSound` | `auto` | The chime: `rise`, `ripple`, `chord`, or `off`. `auto` is `rise` with `autoRead`, and `off` without. With `autoRead`, the chime plays before each answer, or alone for an answer that is ready while another is being read. Without, one you choose plays alone when an answer is ready or Claude is waiting for you, and a falling sound plays if Claude stops on an error |
 | `micPause` | `true` | Pause the reading when a program starts using your microphone, and read no answer automatically meanwhile |
 | `cues` | `true` | Say when code, a table, a formula or a web address is skipped, and say list numbers and checkboxes |
@@ -383,7 +388,7 @@ is running, for how long and for how many sessions. It can also stop it.
 | | |
 |---|---|
 | **Starts** | When a Claude Code session starts, if the voice is installed. This takes a few seconds. With auto-read or the chime on, it also starts when Claude begins an answer, if it had stopped, so you hear it as soon as the answer ends. With the alert on, it also starts when there is an alert to say. Opening VS Code or a terminal without Claude Code does not start it. |
-| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 30 minutes with nothing read and no chime (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
+| **Stops** | One minute after the last Claude Code session closes. A session that ends abruptly, such as a killed terminal, counts as closed after 90 seconds. It also stops after 10 minutes with nothing read and no chime (starting a reading starts it again), when you uninstall the plugin, or when you stop it from `/readalong`. |
 | **Uses** | About 800 MB of memory while it runs. It uses the processor only while it makes speech. |
 | **Listens** | Only on your own computer, at `127.0.0.1:8881` (set `READALONG_PORT` to change the port). Playing sound needs a key stored in its folder, which only your user can read, so a web page or another user on the computer cannot make it speak. Without the key, a program can only ask whether the voice is running, or have text turned into a sound file. |
 | **Sends** | Nothing. If you set `server` to a speech server of your own, the text to be read is sent to that address. |
@@ -402,8 +407,8 @@ amount of memory, the kind of network, and the path of the voice's Python, which
 name. It held none of the text read. Windows was not tested. Version 0.3.0 turns this off. On Linux,
 it also deletes what the library had saved in the voice's folder.
 
-On its first start, the voice saves a second copy of the model that also gives the time each word
-starts (`kokoro-v1.0.timed.onnx`, 325 MB, in the same folder). Word highlighting needs it, and the
+The install adds a few bytes to the model, which make it also give the time each word starts
+(`kokoro-v1.0.timed.onnx`, 325 MB, in the same folder). Word highlighting needs them, and the
 audio is the same.
 
 readalong uses Claude Code's official plugin interface. It does not modify Claude Code, and it never
@@ -425,7 +430,7 @@ calls the Claude model.
 
 **To report a problem**, press **Report** in that box, or **Report a problem** in `/readalong` if there
 is no box. You see the text before you share it: versions, your system, readalong's settings, whether
-the voice works, and the codes of the problems met in this session. It never holds what Claude or you
+the voice works and how fast, and the codes of the problems met in this session. It never holds what Claude or you
 wrote, a file path, a name or an address. Nothing is sent by itself: press **Copy**, then **Open a
 GitHub issue**. Paste the text in the form there, if it is not in it already, and post it or not.
 

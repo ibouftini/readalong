@@ -453,19 +453,19 @@ test('a pick made now names the defaults it was made under, and one of up to 0.3
   voice(on, clock)
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   // The follow has the default it had: its pick stays as it was kept.
-  expect(kept).toEqual({ chimeSound: { value: 'chord', configured: 'auto', defaults: 2 }, unread: { value: 'dim', configured: 'auto', defaults: 2 }, follow: { value: 'word', configured: 'sentence' } })
+  expect(kept).toEqual({ chimeSound: { value: 'chord', configured: 'auto', defaults: 3 }, unread: { value: 'dim', configured: 'auto', defaults: 3 }, follow: { value: 'word', configured: 'sentence' } })
   const ui = await $.ui.mount(reply('One. Two.'))
   await press(ui, 'settings')
   expect([await chosen(ui, 'chime', CHIMES), await chosen(ui, 'unread', UNREAD)]).toEqual(['Chord', 'Dim'])
   await press(ui, 'chime:Ripple')
-  expect(kept['chimeSound']).toEqual({ value: 'ripple', configured: 'auto', defaults: 2 })
+  expect(kept['chimeSound']).toEqual({ value: 'ripple', configured: 'auto', defaults: 3 })
   await ui.unmount()
 })
 
 for (const [name, options, sounds] of [
   ['nothing chosen and auto-read off, no sound', {}, []],
-  // Auto-read on, the chime is for answers.
-  ['nothing chosen and auto-read on, no sound', { autoRead: true }, []],
+  // Auto-read on, the chime is for answers, and the alert is on with it.
+  ['nothing chosen and auto-read on, the alert', { autoRead: true }, ['Claude is waiting for your OK to run git.']],
   ['a chime chosen and auto-read off, that chime', { chimeSound: 'chord' }, ['chord']],
 ] as const) {
   test(`when Claude waits for an OK: with ${name}`, { ...SLOW, options }, async ($, on) => {
@@ -495,6 +495,59 @@ test('the chime goes with auto-read as it is switched, until one is picked, whic
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await press(ui, 'settings')
   expect(await chosen(ui, 'chime', CHIMES)).toBe('Rise')
+  await ui.unmount()
+})
+
+// --- The alert, which was off by default up to 0.4.0, and goes with auto-read since ---
+
+const WAITING = 'Claude is waiting for your OK to run git.'
+for (const [name, options, kept, alert] of [
+  ['nothing ever chosen, auto-read off', {}, {}, 'Off'],
+  ['nothing ever chosen, auto-read on', { autoRead: true }, {}, 'On'],
+  ['auto-read turned on in the menu alone', {}, { autoRead: { value: true, configured: false, defaults: 2 } }, 'On'],
+  ['the former default, stored by /config, auto-read on', { autoRead: true, alert: false }, {}, 'On'],
+  ['on in /config up to 0.4.0', { alert: true }, {}, 'On'],
+  ['switched on in the menu of 0.4.0', {}, { alert: { value: true, configured: false, defaults: 2 } }, 'On'],
+  ['switched on in the menu of 0.4.0, the default stored by /config', { alert: false }, { alert: { value: true, configured: false, defaults: 2 } }, 'On'],
+  ['switched off in the menu of 0.4.0, with auto-read on', { autoRead: true }, { alert: { value: false, configured: false, defaults: 2 } }, 'Off'],
+  ['switched off in the menu of 0.3.1, with auto-read on', { autoRead: true }, { alert: { value: false, configured: false } }, 'Off'],
+  ['switched off in the menu over one on in /config up to 0.4.0', { autoRead: true, alert: true }, { alert: { value: false, configured: true, defaults: 2 } }, 'Off'],
+  ['on in /config', { alertMode: 'on' }, {}, 'On'],
+  ['off in /config, with auto-read on', { autoRead: true, alertMode: 'off' }, {}, 'Off'],
+  ['off in /config, where it was on up to 0.4.0', { autoRead: true, alert: true, alertMode: 'off' }, {}, 'Off'],
+  ['/config set to auto after a pick made here', {}, { alert: { value: true, configured: false, defaults: 3 } }, 'Off'],
+] as const) {
+  test(`${name}: the alert is ${alert}, in the menu, in the panel and in what is heard`, { ...SLOW, options }, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on, kept)
+    const played = voice(on, clock)
+    await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+    const ui = await $.ui.mount(reply('One. Two.'))
+    await press(ui, 'settings')
+    await press(ui, 'advanced:toggle')
+    const panel = await $.ui.mount({ plugin: 'readalong', component: 'Pane', requestId: 'readalong', props: { title: 'readalong', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} }, surface: 'vscode' })
+    expect([await chosen(ui, 'alert', ['On', 'Off']), await chosen(panel, 'alert', ['On', 'Off'])]).toEqual([alert, alert])
+    await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'git status' } })
+    await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+    await clock.advance(3000)
+    expect(played).toEqual(alert === 'On' ? [WAITING] : [])
+    for (const drawn of [panel, ui]) await drawn.unmount()
+  })
+}
+
+test('the alert goes with auto-read as it is switched, until it is picked, which then stays', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  voice(on, clock)
+  const ui = await $.ui.mount(reply('One. Two.'))
+  const after = async (...keys: string[]) => {
+    for (const key of keys) await press(ui, key)
+    return chosen(ui, 'alert', ['On', 'Off'])
+  }
+  expect(await after('settings', 'advanced:toggle')).toBe('Off')
+  expect([await after('autoRead:Answers'), await after('autoRead:Off')]).toEqual(['On', 'Off'])
+  expect([await after('autoRead:All', 'alert:Off'), await after('autoRead:Answers')]).toEqual(['Off', 'Off'])
+  expect(await after('alert:On', 'autoRead:Off')).toBe('On')
   await ui.unmount()
 })
 

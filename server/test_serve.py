@@ -10,6 +10,7 @@ speech server of the test's own, as for a user who brings their own.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -361,6 +362,22 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(looks, 2)
         self.assertEqual(voice.claim('reader', False, True), (True, ''))
 
+    def test_a_microphone_opened_just_after_an_automatic_answer_found_it_free_stops_it(self) -> None:
+        serve = the_service()
+        for yields, is_stopped in ((True, True), (False, False)):
+            is_recording = False
+            voice, stopped = serve.Voice(lambda: is_recording), threading.Event()
+            voice.claim('reader', yields)
+            # Opened before the service's own first look, which for a reading started by hand is a call under way.
+            is_recording = True
+            with unittest.mock.patch.object(serve, 'MIC_EVERY_S', 0.01), unittest.mock.patch.object(serve, 'log'):
+                watch = threading.Thread(target=voice.watch_mic, args=(stopped,), daemon=True)
+                watch.start()
+                time.sleep(0.3)
+                stopped.set()
+                watch.join(5)
+            self.assertEqual('reader' in voice.hushed, is_stopped, f'yields: {yields}')
+
     def test_a_reading_with_the_microphone_off_plays_on(self) -> None:
         made = self.clip('A long sentence, with nobody recording.')
         self.ask('/v1/claim', {'owner': 'quiet', 'yields': False})
@@ -465,8 +482,12 @@ class Player:
     def terminate(self) -> None:
         self.end(-15)
 
-    def communicate(self) -> tuple[bytes, bytes]:
-        self.over.wait()
+    def kill(self) -> None:
+        self.end(-9)
+
+    def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+        if not self.over.wait(timeout):
+            raise subprocess.TimeoutExpired(self.name, timeout or 0)
         return b'', b'it broke'
 
 
@@ -552,6 +573,41 @@ class VoiceTest(VoiceCase):
             play = self.play()
             self.assertTrue(play.done.wait(5))
             self.assertEqual((play.state, [player.name for player in self.started]), ('done', tried))
+
+    def test_a_player_that_hangs_is_ended_and_the_sentence_is_not_given_to_the_next(self) -> None:
+        # Whether it was heard cannot be told: said again it would be heard twice, or hang as long again.
+        self.patch(self.serve, 'HANG_S', 0.1)
+        self.patch(self.serve, 'player_names', lambda: ['hangs', 'works'])
+        self.patch(self.serve, 'is_installed', lambda name: True)
+        self.patch(self.serve, 'silent_as', lambda: '')
+
+        def popen(command: list[str], **_: object) -> Player:
+            player = self.start(command)
+            if player.name == 'works':
+                player.end()
+            return player
+
+        self.patch(self.serve.subprocess, 'Popen', popen)
+        self.voice.claim('reader', False)
+        # Left out for good after that, not for a minute: each try of it costs the length of a sentence.
+        for wait, tried, state in ((0, ['hangs'], 'failed'), (0, ['works'], 'done'), (600, ['works'], 'done')):
+            self.clock.now += wait
+            self.started.clear()
+            play = self.voice.play(Path('x.wav'), 0.1, 'reader', 'auto', False)
+            self.assertTrue(play.done.wait(5), 'the voice is held by a player that hangs')
+            self.assertEqual((play.state, [player.name for player in self.started]), (state, tried))
+            self.assertEqual(play.code, 'sound-failed' if state == 'failed' else '')
+        self.assertFalse(self.voice.is_busy())
+
+    def test_the_only_player_is_tried_again_after_it_hung(self) -> None:
+        self.patch(self.serve, 'HANG_S', 0.1)
+        self.patch(self.serve, 'is_installed', lambda name: True)
+        self.voice.claim('reader', False)
+        for _ in range(2):
+            play = self.voice.play(Path('x.wav'), 0.1, 'reader', 'auto', False)
+            self.assertTrue(play.done.wait(5), 'the voice is held by a player that hangs')
+            self.assertEqual(play.state, 'failed')
+        self.assertEqual([player.returncode for player in self.started], [-9, -9])
 
 
 class AnyOrderTest(VoiceCase):
@@ -770,6 +826,41 @@ class KeptTest(unittest.TestCase):
         self.service.kokoro, self.service.voices = unittest.mock.Mock(), {'v'}
         with unittest.mock.patch.object(self.serve, 'speak', speak), unittest.mock.patch.object(self.serve, 'to_wav', lambda *_: b''):
             self.assertEqual(self.service.synthesize('Hi.', 'v', 1.0), (b'', []))
+
+    def test_health_tells_how_fast_this_computer_makes_speech(self) -> None:
+        self.service.kokoro, self.service.voices = unittest.mock.Mock(), {'v'}
+        self.service.voice.mic = lambda: None
+        self.assertIsNone(self.service.health()['pace'])
+        takes, lasts = 0.0, 0
+
+        def speak(*_: object) -> tuple[None, int, list[int]]:
+            self.clock.now += takes
+            return None, 24000, []
+
+        def make(text: str) -> None:
+            self.service.clip({'input': text, 'voice': 'v'})
+
+        with unittest.mock.patch.object(self.serve, 'speak', speak), unittest.mock.patch.object(self.serve, 'to_wav', lambda *_: silence(lasts)):
+            takes, lasts = 0.5, 1000
+            make('Yes.')
+            self.assertIsNone(self.service.health()['pace'], 'a sentence of a second or less was counted')
+            takes, lasts = 2.0, 6500
+            make('A sentence.')
+            self.assertEqual(self.service.health()['pace'], 3.2)
+            # Neither one made already, nor one a server of the person's own makes, tells of this computer.
+            takes = 0.1
+            for _ in range(5):
+                make('A sentence.')
+            with unittest.mock.patch.object(self.serve, 'from_upstream', return_value=(silence(6500), [])):
+                self.service.clip({'input': 'Theirs.', 'voice': 'v', 'upstream': 'http://127.0.0.1:1'})
+            self.assertEqual(self.service.paces, [3.25])
+            # The middle one of the last twenty: a slow moment does not count for more than it is.
+            takes, lasts = 1.0, 2000
+            for i in range(20):
+                make(f'Sentence {i}.')
+            takes = 60.0
+            make('While the computer was busy.')
+            self.assertEqual((len(self.service.paces), self.service.health()['pace']), (20, 2.0))
 
     def test_a_sentence_that_cannot_be_made_is_told_and_logged_by_the_kind_of_error_alone(self) -> None:
         self.service.kokoro, self.service.voices = unittest.mock.Mock(), {'v'}
@@ -1029,6 +1120,17 @@ class PlayerTest(unittest.TestCase):
         self.assertEqual(problem(['aplay'], has_output=False), ('failed', 'no-output'))
         self.assertEqual(problem(['aplay'], player='true'), ('done', ''))
 
+    def test_a_program_that_hangs_is_ended(self) -> None:
+        serve = the_service()
+        voice = serve.Voice()
+        hangs = [sys.executable, '-c', 'import time; time.sleep(60)']
+        with unittest.mock.patch.object(serve, 'player_command', return_value=hangs), unittest.mock.patch.object(serve, 'HANG_S', 0.5):
+            play = voice.play(Path('x.wav'), 0.5, 'someone', 'auto', True)
+            self.addCleanup(play.proc.kill)
+            self.assertTrue(play.done.wait(10), 'the voice is held by a player that hangs')
+        self.assertEqual(play.state, 'failed')
+        self.assertNotEqual(play.proc.wait(5), 0)
+
 
 @unittest.skipIf(os.name == 'nt' or sys.platform == 'darwin', 'these systems always have a player and a sound output')
 class SoundTest(unittest.TestCase):
@@ -1229,7 +1331,9 @@ class InstallerTest(unittest.TestCase):
             unittest.mock.patch.dict(os.environ, {'READALONG_MODEL_URL': f'http://127.0.0.1:{site.server_address[1]}/model'}),
         ):
             self.install.get_model(self.tmp, self.install.Out(is_json=True))
-        self.assertEqual((self.tmp / self.install.MODEL_FILE).read_bytes(), model)
+        # It is one file, the words' times added to it, and nothing else of its size is left.
+        self.assertEqual((self.tmp / self.install.TIMED_FILE).read_bytes(), model + the_service().with_durations())
+        self.assertEqual([path.name for path in self.tmp.glob('kokoro*')], [self.install.TIMED_FILE])
         third = len(model) // 3 + 1
         self.assertEqual(asked, ['bytes=0-', f'bytes={third}-', f'bytes={2 * third}-'])
 
@@ -1343,12 +1447,100 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.install.former_install(home), self.former)
         self.assertIsNone(self.install.former_install(self.former))
         checksum = hashlib.sha256(b'the model').hexdigest()
-        with unittest.mock.patch.object(self.install, 'MODEL_SHA256', checksum):
+        with unittest.mock.patch.object(self.install, 'MODEL_SHA256', checksum), unittest.mock.patch.object(self.install, 'MODEL_BYTES', 9):
             self.install.get_model(home, self.install.Out(is_json=True))
-        self.assertEqual((home / self.install.MODEL_FILE).read_bytes(), b'the model')
+        self.assertEqual((home / self.install.TIMED_FILE).read_bytes(), b'the model' + the_service().with_durations())
         self.install.uninstall(unittest.mock.Mock(home=home, port=1, plugin=False), self.install.Out(is_json=True))
         self.assertFalse(home.exists())
         self.assertFalse(self.former.exists())
+
+
+class KeptModelTest(unittest.TestCase):
+    """The one file of the model an install keeps, whatever it finds there."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(HERE))
+        try:
+            import install
+        finally:
+            sys.path.pop(0)
+        self.install = install
+        self.home = Path(tempfile.mkdtemp(prefix='readalong-test-'))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.model = os.urandom(3 << 20)
+        self.whole = self.model + the_service().with_durations()
+        self.timed = self.home / install.TIMED_FILE
+        self.asked: list[str] = []
+        for name, value in (
+            ('MODEL_SHA256', hashlib.sha256(self.model).hexdigest()),
+            ('MODEL_BYTES', len(self.model)),
+            ('former_home', lambda: self.home / 'former'),
+            ('fetch', self.fetch),
+        ):
+            patched = unittest.mock.patch.object(install, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def fetch(self, url: str, part: Path, out: object) -> None:
+        """The download, which goes on from what is there, and asks for nothing where all of it is."""
+        have = part.stat().st_size if part.exists() else 0
+        self.asked.append(f'from {have}')
+        with open(part, 'ab') as dst:
+            dst.write(self.model[have:])
+
+    def get(self) -> None:
+        self.install.get_model(self.home, self.install.Out(is_json=True))
+        self.assertEqual(self.timed.read_bytes(), self.whole)
+        # Nothing else of the model is left, but what 0.4.0 kept beside it, which the voice deletes once it has loaded.
+        self.assertLessEqual({path.name for path in self.home.glob('kokoro*')}, {self.timed.name, self.install.MODEL_FILE})
+
+    def test_what_is_there_is_not_downloaded_again(self) -> None:
+        plain = self.home / self.install.MODEL_FILE
+        for what, files in {
+            'the timed file alone': {self.timed: self.whole},
+            'both, as 0.4.0 left them': {self.timed: self.whole, plain: self.model},
+            'the download alone': {plain: self.model},
+            'a damaged copy beside the download': {self.timed: b'x' + self.whole[1:], plain: self.model},
+            'a timed file cut within what was added': {self.timed: self.whole[:-5]},
+        }.items():
+            with self.subTest(what):
+                for path in self.home.glob('kokoro*'):
+                    path.unlink()
+                for path, content in files.items():
+                    path.write_bytes(content)
+                self.get()
+                self.assertEqual(self.asked, [])
+
+    def test_a_damaged_file_is_downloaded_again(self) -> None:
+        for damaged in (b'x' + self.whole[1:], self.whole[:1000], b''):
+            self.asked.clear()
+            self.timed.write_bytes(damaged)
+            self.get()
+            self.assertEqual(self.asked, ['from 0'])
+
+    def test_an_install_cut_short_goes_on_from_what_it_had(self) -> None:
+        part = self.home / f'{self.install.MODEL_FILE}.part'
+        # Within the download, as it ended, and as the words' times were added.
+        for length in (1000, len(self.model), len(self.model) + 40):
+            self.timed.unlink(missing_ok=True)
+            part.write_bytes(self.whole[:length])
+            self.asked.clear()
+            self.get()
+            self.assertEqual(self.asked, [f'from {length}'])
+
+    def test_a_full_disk_stops_the_install_with_a_reason_and_keeps_what_came(self) -> None:
+        with unittest.mock.patch.object(self.install.os, 'fsync', side_effect=OSError(28, 'No space left on device')):
+            with self.assertRaisesRegex(self.install.Stop, 'could not be saved'):
+                self.install.get_model(self.home, self.install.Out(is_json=True))
+        self.assertFalse(self.timed.exists())
+        self.asked.clear()
+        self.get()
+        self.assertEqual(self.asked, [f'from {len(self.whole)}'])
+
+    def test_an_install_that_holds_the_timed_file_alone_has_the_model(self) -> None:
+        self.assertFalse(self.install.has_model(self.home))
+        self.timed.write_bytes(self.whole)
+        self.assertTrue(self.install.has_model(self.home))
 
 
 class UninstalledTest(unittest.TestCase):
@@ -1550,6 +1742,18 @@ class LifecycleTest(unittest.TestCase):
             time.sleep(0.2)
         self.assertIsNone(self.health(), 'the voice never idled out')
 
+    def test_the_voice_stops_after_ten_quiet_minutes_as_the_readme_says(self) -> None:
+        serve = the_service()
+        without = {name: value for name, value in os.environ.items() if name != 'READALONG_IDLE_MINUTES'}
+        with (
+            unittest.mock.patch.dict(os.environ, without, clear=True),
+            unittest.mock.patch.object(sys, 'argv', ['serve.py', 'run', '--data', str(self.data)]),
+            unittest.mock.patch.object(serve, 'run', return_value=0) as run,
+        ):
+            serve.main()
+        self.assertEqual(run.call_args.args[0].idle_minutes, 10)
+        self.assertIn('stops after 10 minutes with nothing read', (HERE.parent / 'README.md').read_text(encoding='utf-8'))
+
     def test_no_audio_is_left_behind(self) -> None:
         temporary = self.data / 'tmp'
         left, others = temporary / 'readalong-clips-left', temporary / 'readalong-clips-others'
@@ -1609,6 +1813,200 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.serve('stop').returncode, 0)
         self.assertIsNone(self.health())
         self.assertNotIn('cannot be listened for', (self.data / 'server.log').read_text())
+
+
+class ConnectionTest(unittest.TestCase):
+    """How long a connection may stay silent: for ever between two requests, a while within one."""
+
+    def setUp(self) -> None:
+        self.serve = the_service()
+        folder = Path(tempfile.mkdtemp(prefix='readalong-test-'))
+        self.addCleanup(shutil.rmtree, folder, True)
+        patched = unittest.mock.patch.object(self.serve, 'REQUEST_S', 0.3)
+        patched.start()
+        self.addCleanup(patched.stop)
+        with unittest.mock.patch.dict(os.environ, {'READALONG_MIC': 'off'}):
+            self.service = self.serve.Service(folder, folder, 'token')
+        self.service.is_ready = True
+        server = self.serve.Server(('127.0.0.1', 0), self.serve.handler_for(self.service, lambda: None))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+
+    def connect(self) -> socket.socket:
+        client = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        self.addCleanup(client.close)
+        return client
+
+    def request(self, route: str, body: str) -> bytes:
+        return f'POST {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Readalong-Token: token\r\nContent-Length: {len(body)}\r\n\r\n{body}'.encode()
+
+    def answer(self, client: socket.socket) -> tuple[int, dict]:
+        response = http.client.HTTPResponse(client)
+        response.begin()
+        return response.status, json.loads(response.read())
+
+    def test_a_connection_kept_open_between_two_requests_is_never_closed(self) -> None:
+        # Claude Code keeps one, and sends on it again 30 s later: closed meanwhile, that request could fail.
+        client = self.connect()
+        for silent in (0, 1, 1):
+            time.sleep(silent)
+            client.sendall(self.request('/v1/session', '{"session": "one"}'))
+            self.assertEqual(self.answer(client)[0], 200)
+
+    def test_an_answer_that_takes_longer_than_a_request_may_is_given(self) -> None:
+        def wait(body: dict) -> dict:
+            time.sleep(1)
+            return {'state': 'playing'}
+
+        client = self.connect()
+        with unittest.mock.patch.object(self.service, 'wait', wait):
+            client.sendall(self.request('/v1/wait', '{}'))
+            self.assertEqual(self.answer(client), (200, {'state': 'playing'}))
+        # And the connection serves on.
+        client.sendall(self.request('/v1/session', '{"session": "one"}'))
+        self.assertEqual(self.answer(client)[0], 200)
+
+    def test_a_request_never_finished_is_closed_and_does_not_keep_the_voice_up(self) -> None:
+        # Cut within its first line, its headers and its body, and sent without the token.
+        whole = self.request('/v1/clips', '{"input": "Hi."}').replace(b'X-Readalong-Token: token\r\n', b'')
+        for length in (6, 40, len(whole) - 3):
+            client = self.connect()
+            client.sendall(whole[:length])
+            self.assertEqual(client.recv(4096), b'', f'after {length} bytes')
+        self.assertFalse(self.service.is_working(), 'the voice counts as used for ever')
+
+    def test_speech_its_client_never_takes_does_not_keep_the_voice_up(self) -> None:
+        client = self.connect()
+        audio = silence(100) + bytes(50 << 20)  # more than a connection holds by itself
+        with unittest.mock.patch.object(self.service, 'synthesize', return_value=(audio, [])) as made:
+            client.sendall(self.request('/v1/audio/speech', '{"input": "Hi."}'))
+            deadline = time.monotonic() + 10
+            while (not made.called or self.service.is_working()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.assertTrue(made.called)
+        self.assertFalse(self.service.is_working(), 'the voice counts as used for ever')
+
+
+class ModelTest(unittest.TestCase):
+    """How the voice's model is loaded, and which of its two files is kept, with an engine of the test's own."""
+
+    def setUp(self) -> None:
+        self.serve = the_service()
+        self.data = Path(tempfile.mkdtemp(prefix='readalong-test-'))
+        self.addCleanup(shutil.rmtree, self.data, True)
+        self.model = self.data / 'kokoro-v1.0.onnx'
+        self.timed = self.data / 'kokoro-v1.0.timed.onnx'
+        (self.data / 'voices.npz').write_bytes(b'voices')
+        self.whole = b'the model' + self.serve.with_durations()
+        self.opened: list[tuple[str, Any]] = []
+
+        class Options:
+            def __init__(self) -> None:
+                self.intra_op_num_threads = 0
+                self.entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, name: str, value: str) -> None:
+                self.entries[name] = value
+
+        def session(path: str, options: Any = None, **_: object) -> bytes:
+            self.opened.append((Path(path).name, options))
+            held = Path(path).read_bytes()
+            if not held.startswith(b'the model'):
+                raise RuntimeError('a damaged file')
+            return held
+
+        def voice(held: bytes, voices: str) -> Any:
+            return unittest.mock.Mock(has_timings=held == self.whole, voices=unittest.mock.Mock(files=['af_heart']))
+
+        kokoro = unittest.mock.Mock(side_effect=lambda path, voices: voice(session(path), voices), from_session=voice)
+        modules = {'onnxruntime': unittest.mock.Mock(SessionOptions=Options, InferenceSession=session), 'kokoro_onnx': unittest.mock.Mock(Kokoro=kokoro)}
+        for patched in (
+            unittest.mock.patch.dict(sys.modules, modules),
+            unittest.mock.patch.object(self.serve, 'log'),
+            unittest.mock.patch.object(self.serve, 'IS_WINDOWS', False),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def load(self, model: str = 'kokoro-v1.0.onnx', is_installed: bool = True) -> Any:
+        if is_installed:
+            (self.data / 'ready.json').write_text('{}')
+        with unittest.mock.patch.dict(os.environ, {'READALONG_MIC': 'off'}):
+            service = self.serve.Service(self.data, self.data, 'token')
+        service.load(self.data / model, self.data / 'voices.npz')
+        self.assertTrue(service.is_ready)
+        return service
+
+    def held(self) -> list[str]:
+        return sorted(path.name for path in self.data.glob('kokoro*'))
+
+    def test_the_engine_has_four_threads_at_most_which_do_not_wait_busily(self) -> None:
+        for cores, threads in ((12, 4), (2, 2), (None, 1)):
+            self.opened.clear()
+            self.model.write_bytes(b'the model')
+            self.timed.write_bytes(b'damaged!!' + self.serve.with_durations())
+            with unittest.mock.patch.object(self.serve.os, 'cpu_count', return_value=cores):
+                self.load()
+            # The timed file, then the plain one in its place.
+            self.assertEqual([name for name, _ in self.opened], [self.timed.name, self.model.name])
+            for name, options in self.opened:
+                self.assertEqual(options.intra_op_num_threads, threads, name)
+                self.assertEqual(options.entries, {'session.intra_op.allow_spinning': '0', 'session.inter_op.allow_spinning': '0'}, name)
+
+    def test_the_model_is_kept_once(self) -> None:
+        # As 0.4.0 left it: the download alone, or with the copy made from it; and half a copy where the disk was full.
+        half = {'kokoro-v1.0.timed.part': b'the m'}
+        for former in ({}, {self.timed.name: self.whole}, half, {self.timed.name: self.whole, **half}):
+            self.model.write_bytes(b'the model')
+            for name, content in former.items():
+                (self.data / name).write_bytes(content)
+            self.assertTrue(self.load().health()['timed'])
+            self.assertEqual(self.held(), [self.timed.name], former)
+            self.assertEqual(self.timed.read_bytes(), self.whole)
+            # The next start finds that one file.
+            self.assertTrue(self.load().health()['timed'])
+            self.timed.unlink()
+
+    def test_a_model_of_the_persons_own_is_never_deleted(self) -> None:
+        theirs = self.data / 'theirs' / 'kokoro-v1.0.onnx'
+        theirs.parent.mkdir()
+        theirs.write_bytes(b'the model')
+        self.assertTrue(self.load(str(theirs)).health()['timed'])
+        self.assertTrue(theirs.exists())
+        # Nor one in a folder the voice was not installed in, by whatever name.
+        (self.data / 'ready.json').unlink()
+        self.model.write_bytes(b'the model')
+        self.assertTrue(self.load(is_installed=False).health()['timed'])
+        self.assertTrue(self.model.exists())
+
+    def test_with_no_room_for_the_copy_the_model_is_kept_and_read_from(self) -> None:
+        self.model.write_bytes(b'the model')
+        with unittest.mock.patch.object(self.serve.os, 'fsync', side_effect=OSError(28, 'No space left on device')):
+            health = self.load().health()
+        self.assertEqual((health['model'], health['timed']), (True, False))
+        self.assertEqual(self.held(), [self.model.name], 'half a copy is left')
+
+    def test_a_timed_model_that_does_not_load_leaves_the_plain_one(self) -> None:
+        self.model.write_bytes(b'the model')
+        self.timed.write_bytes(b'damaged!!' + self.serve.with_durations())
+        health = self.load().health()
+        self.assertEqual((health['model'], health['timed']), (True, False))
+        self.assertTrue(self.model.exists())
+
+    def test_a_timed_file_that_lost_its_end_is_read_from_all_the_same(self) -> None:
+        self.timed.write_bytes(b'the model')
+        health = self.load().health()
+        self.assertEqual((health['model'], health['timed']), (True, False))
+
+    def test_a_damaged_model_alone_is_said_to_be_missing_so_that_it_is_installed_again(self) -> None:
+        self.timed.write_bytes(b'damaged')
+        service = self.load()
+        self.assertFalse(service.health()['model'])
+        with self.assertRaises(self.serve.Refused) as refused:
+            service.synthesize('Hi.', 'af_heart', 1.0)
+        self.assertEqual(refused.exception.code, 'no-model')
 
 
 ANNOUNCE = """

@@ -1,14 +1,14 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { cannotCall, noteAsk, noteEnd, noteFailure, noteMessage, noteStart, noteState, withdraw } from './alert'
+import { cannotCall, lookAtMic, noteAsk, noteEnd, noteFailure, noteMessage, noteQuestion, noteRead, noteStart, noteState, questionIn, withdraw } from './alert'
 import { beginAgain, isEngineLine, noteFinished, unreadLanguage, voiceOf, whyUnread } from './answers'
 import { redrawInstall } from './install'
 import { playOrPause, tellOfShortcut } from './keys'
 import { nameToSay, sayOpen } from './naming'
 import { drawPanel, openPanel, PANEL } from './panel'
 import { restorePicks, settingNow } from './picks'
-import { chimeReady, makeName, reset, start, stop } from './reader'
+import { chimeReady, isOpen, makeName, noteNewest, reset, start, stop } from './reader'
 import { drawReply } from './reply'
 import { ensureUp, sayClosed, warmUp } from './service'
 import { settingsFrom } from './state'
@@ -91,6 +91,7 @@ export const register: Register = (on, options) => {
           const isUp = (isRead || chime !== 'off') && (await ensureUp($, s)) === null
           // The name too, for an answer read next: the voice keeps it, so it is made while Claude works.
           if (isUp && isRead) await makeName($, s, nameToSay($, { always: true }))
+          if (isUp) await lookAtMic($, s)
         })
         .catch(() => undefined)
     }
@@ -110,22 +111,28 @@ export const register: Register = (on, options) => {
   // Auto-read: when the model has answered, read the answer at once, in the block it is drawn in;
   // one not drawn yet in its final form is read all the same, and its block shows the player
   // once drawn. With auto-read off, the chime alone says that the answer is ready; with it on too,
-  // of one that cannot be read: only code or tables, or in a language with no voice.
+  // of one that cannot be read: only code or tables, or in a language with no voice. Claude Code's
+  // own line for a turn that ended with no words, as after a background task, is no answer.
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
     if (e.agentId === undefined) dropUpdates()
     if (e.agentId !== undefined || e.reason === 'aborted') return ended
     // A turn that ended on an error is told, never taken for an answer; what was written of one is not read.
     noteEnd($, s, e.reason === 'answer' ? undefined : { isRefused: e.reason === 'refusal', isCut: e.answer.trim() !== '', ms: e.durationMs })
-    if (e.reason !== 'answer' || e.answer.trim() === '') return ended
+    if (e.reason !== 'answer' || e.answer.trim() === '' || isEngineLine(e.answer)) return ended
+    noteNewest()
+    const mark = markOf(e.answer)
     const id = await noteFinished($, e.answer)
     const now = await restorePicks($, s)
     const chime = () =>
-      void chimeReady($, s, markOf(e.answer))
+      void chimeReady($, s, mark)
         .then(problem => cannotCall($, s, problem, id))
         .catch(() => undefined)
     if (!now.autoRead) {
-      chime()
+      // With the alert on, a question it ends with is asked aloud instead, unless it is being read by hand.
+      const question = now.alert && !isOpen(mark) ? questionIn(e.answer) : undefined
+      if (question === undefined) chime()
+      else noteQuestion($, s, question)
       return ended
     }
     // An answer in a language readalong has no voice for is not read with another's.
@@ -139,10 +146,11 @@ export const register: Register = (on, options) => {
     if (speech.length === 0) chime()
     else {
       // The chime picked first, unless it is off (assets/chimes holds them). While another answer
-      // is being read, here or in another session, this one gives way: only its chime is heard.
+      // is being read, here or in another session, this one gives way: only its chime is heard, and
+      // that it is ready once the other session's ends (alert.ts).
       // Not awaited: starting the voice can take seconds, which the turn's end should not wait for.
       void afterUpdate($, e.answer)
-        .then(isDue => (isDue ? start($, s, id, markOf(e.answer), speech, now.speed, now.voice, { chime: now.chime, yields: true }) : undefined))
+        .then(async isDue => (isDue ? noteRead($, s, mark, await start($, s, id, mark, speech, now.speed, now.voice, { chime: now.chime, yields: true })) : undefined))
         .catch(() => undefined)
     }
     return ended

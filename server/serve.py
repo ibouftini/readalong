@@ -57,11 +57,13 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import os
 import re
 import secrets
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,13 @@ STALE_S = 15.0
 MAX_WAIT_S = 20.0
 # How long a player that failed is left out before it is tried again.
 BROKEN_S = 60.0
+# How long past a sound's length its player may run before it is ended, and PowerShell, which can
+# take seconds to start.
+HANG_S = 5.0
+POWERSHELL_HANG_S = 15.0
+# How long a request that has begun, or the client its answer goes to, may stay silent before the
+# connection is closed.
+REQUEST_S = 15.0
 # How long after macOS's dictation starts no answer is read automatically, unless its end is heard
 # first: long enough for most dictated prompts, short enough that a missed end costs few answers.
 DICTATION_HOLD_S = 60.0
@@ -114,6 +123,12 @@ SESSION_GRACE_S = float(os.environ.get('READALONG_SESSION_GRACE_S') or 60)
 NAME_AGAIN_S = float(os.environ.get('READALONG_NAME_AGAIN_S') or 600)
 # How many readings a microphone stopped are kept, so none of them sounds again.
 MIC_KEPT = 50
+# How many sentences the computer's speed is told from.
+PACED = 20
+# The processor's cores the model may use: with more, a sentence comes hardly sooner, and costs more.
+THREADS = 4
+# The voice model in the voice's own folder, as install.py downloads it.
+MODEL = 'kokoro-v1.0.onnx'
 EXIT_PORT_TAKEN = 3
 PLAYER_SETTINGS = ('pw-play', 'paplay', 'aplay', 'afplay', 'ffplay')
 
@@ -314,6 +329,8 @@ class Voice:
         self.owner: str | None = None
         # Whether the reading heard is read whatever records.
         self.ignores_mic = False
+        # Whether its claim has just found that no microphone records, until watch_mic heeds it.
+        self.found_free = False
         # Until when macOS's dictation keeps automatic answers from being read, and whether it has
         # said that it listens (heed_dictation).
         self.held_until = 0.0
@@ -322,6 +339,7 @@ class Voice:
         self.has_stopped = False
         self.seen = 0.0
         self.asking: dict[str, int] = {}
+        # When each player that failed did; never over for one that hung, while another can play.
         self.broken: dict[str, float] = {}
 
     # Who is heard --------------------------------------------------------------------------
@@ -340,7 +358,8 @@ class Voice:
         `heard`) and no microphone records nor macOS's dictation holds it (reason `mic`), unless it
         `ignores_mic`.
         """
-        if yields and not ignores_mic and self.mic() is True:
+        is_recording = self.mic() if yields and not ignores_mic else None
+        if is_recording is True:
             return False, 'mic'
         with self.lock:
             if owner in self.hushed:
@@ -354,6 +373,7 @@ class Voice:
                 self._end(self.current, 'taken')
             self.owner = owner
             self.ignores_mic = ignores_mic
+            self.found_free = is_recording is False
             self.seen = time.monotonic()
             return True, ''
 
@@ -399,12 +419,16 @@ class Voice:
         """
         Looks at the microphone while a reading is heard, and stops the reading when a program
         starts to record. What it found when the reading began is where it starts from, so a
-        reading started during a call goes on.
+        reading started during a call goes on. One whose claim found the microphone free starts
+        from that: opened since then, it would else be taken for a call under way.
         """
         was: bool | None = None
         while not stopped.wait(MIC_EVERY_S):
             with self.lock:
                 is_watched = self._is_reading() and not self.ignores_mic
+                if self.found_free:
+                    was = False
+                self.found_free = False
             if not is_watched:
                 was = None
                 continue
@@ -550,11 +574,25 @@ class Voice:
                     if play.stop_as is not None:
                         terminate(proc)
                 play.started.set()
-                _, errors = proc.communicate()
+                errors = None
+                try:
+                    _, errors = proc.communicate(timeout=seconds + (POWERSHELL_HANG_S if name == 'powershell' else HANG_S))
+                except subprocess.TimeoutExpired:
+                    # Not waited for: one held by its device may not end even so.
+                    proc.kill()
                 with self.lock:
                     stopped = play.stop_as
                 if stopped is not None:
                     return self._settle(play, stopped)
+                if errors is None:
+                    # A player hangs where the sound has nowhere to go (pw-play, when PipeWire has no
+                    # output), which the next one would meet too, each at the cost of the sound's
+                    # length; or at its end, with the sound heard, which the next would say twice. So
+                    # this is told at once, and a new try takes another player where there is one.
+                    with self.lock:
+                        self.broken[name] = math.inf
+                    log(f'{name} did not end')
+                    return self._settle(play, 'failed', f'{name} did not end', silent_as() or 'sound-failed')
                 if proc.returncode == 0:
                     return self._settle(play, 'done')
                 why = errors.decode(errors='replace').strip() or f'{name} exited with {proc.returncode}'
@@ -973,32 +1011,70 @@ def from_upstream(upstream: str, text: str, voice: str, speed: float) -> tuple[b
 # --------------------------------------------------------------------------------------------
 
 
-def load(model: Path, voices: Path) -> Kokoro:
-    """The model, with its phoneme durations handed out when it has them; without, as it is."""
+def timed_of(model: Path) -> Path:
+    """The model's copy that hands out its phoneme durations, next to it."""
+    return model.with_suffix('.timed.onnx')
+
+
+def load(model: Path, voices: Path, is_own: bool) -> Kokoro | None:
+    """
+    The model, with its phoneme durations handed out when it has them; without, as it is; None when
+    it cannot be loaded. With `is_own`, the one readalong downloaded, only the copy with durations
+    is kept once it has loaded: it holds the whole model.
+    """
+    import onnxruntime as rt
     from kokoro_onnx import Kokoro
 
     if IS_WINDOWS:
         lend_espeak_its_data()
 
-    timed = model.with_suffix('.timed.onnx')
+    # Left to itself, the engine takes every core, and keeps them busy while they wait for each other.
+    options = rt.SessionOptions()
+    options.intra_op_num_threads = min(THREADS, os.cpu_count() or 1)
+    options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+    options.add_session_config_entry('session.inter_op.allow_spinning', '0')
+
+    def opened(path: Path) -> Kokoro:
+        return Kokoro.from_session(rt.InferenceSession(str(path), options, providers=['CPUExecutionProvider']), str(voices))
+
+    timed = timed_of(model)
+    part = timed.with_suffix('.part')
     try:
         patch = with_durations()
-        if not timed.exists() or timed.stat().st_size != model.stat().st_size + len(patch):
+        if model.exists() and (not timed.exists() or timed.stat().st_size != model.stat().st_size + len(patch)):
             # Made once, next to the model, and loaded from its path: loaded from memory instead,
             # onnxruntime would keep a second copy of the model's 325 MB for as long as it runs.
-            part = timed.with_suffix('.part')
             with open(model, 'rb') as src, open(part, 'wb') as out:
                 while chunk := src.read(1 << 24):
                     out.write(chunk)
                 out.write(patch)
+                out.flush()
+                os.fsync(out.fileno())  # on the disk before the model it replaces is deleted
             part.replace(timed)
-        kokoro = Kokoro(str(timed), str(voices))
+        kokoro = opened(timed)
         if kokoro.has_timings:
+            if is_own:
+                remove(model)
+                remove(part)  # left by 0.4.0 where the disk was full
             return kokoro
         log('the timed model reports no durations; words will not be timed')
+        if not model.exists():
+            return kokoro
     except Exception as err:  # another export, without that value, or no room on the disk
         log(f'words will not be timed ({err})')
-    return Kokoro(str(model), str(voices))
+        remove(part)
+    try:
+        return opened(model)
+    except Exception as err:
+        log(f'the voice model cannot be loaded ({err}); installing the voice again repairs it')
+        return None
+
+
+def remove(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def lend_espeak_its_data() -> None:
@@ -1317,7 +1393,9 @@ class Service:
         self.voices: set[str] = set()
         self.default_voice = 'af_heart'
         self.is_ready = False
-        self.making = threading.Lock()  # one synthesis at a time: ONNX Runtime already uses every core
+        # Seconds of speech made per second of work, for each of the last sentences.
+        self.paces: list[float] = []
+        self.making = threading.Lock()  # one synthesis at a time: espeak-ng cannot read two sentences at once
         self.last_request = time.monotonic()
         # Requests being answered now: a sentence still being made keeps the voice up, as a sound playing does.
         self.answering = 0
@@ -1380,14 +1458,16 @@ class Service:
 
     def load(self, model: Path, voices: Path) -> None:
         started = time.monotonic()
-        if model.exists() and voices.exists():
-            self.kokoro = load(model, voices)
+        if not voices.exists() or not (model.exists() or timed_of(model).exists()):
+            log(f'no voice model in {self.data}: playing only, for a speech server of the user\'s own')
+        else:
+            # Its own is the one the installer put there, never a file the person named, or keeps, elsewhere.
+            self.kokoro = load(model, voices, model == self.data / MODEL and (self.data / 'ready.json').exists())
+        if self.kokoro is not None:
             self.voices = set(self.kokoro.voices.files)
             self.default_voice = 'af_heart' if 'af_heart' in self.voices else sorted(self.voices)[0]
             self.kokoro.create('Ready.', voice=self.default_voice, speed=1.0, lang='en-us')
             log(f'model loaded and warmed in {time.monotonic() - started:.1f}s; voices: {", ".join(sorted(self.voices))}')
-        else:
-            log(f'no voice model in {self.data}: playing only, for a speech server of the user\'s own')
         self.is_ready = True
 
     def health(self) -> dict[str, Any]:
@@ -1398,6 +1478,7 @@ class Service:
             'protocol': PROTOCOL,
             'model': self.kokoro is not None,
             'timed': bool(getattr(self.kokoro, 'has_timings', False)),
+            'pace': round(statistics.median(self.paces), 1) if self.paces else None,
             'voices': sorted(self.voices),
             'since': int(self.started_at),
             'sessions': self.open_sessions(),
@@ -1413,12 +1494,18 @@ class Service:
             raise Refused(400, f'there is no voice called "{voice}"; the readalong voice has: {", ".join(sorted(self.voices))}', 'server-refused')
         try:
             with self.making:
+                began = time.monotonic()
                 samples, rate, starts = speak(self.kokoro, text, voice, speed, language, english)
+                spent = time.monotonic() - began
         except Exception as err:  # a phonemizer or runtime failure on odd input
             # By its kind alone, as what it says may hold the text.
             log(f'a sentence could not be made ({type(err).__name__})')
             raise Refused(500, f'synthesis failed ({type(err).__name__})', 'sentence-failed') from err
-        return to_wav(samples, rate), starts
+        audio = to_wav(samples, rate)
+        ms = wav_ms(audio)
+        if ms > 1000 and spent > 0:  # a short one tells little: making it is mostly starting to
+            self.paces = [*self.paces, ms / 1000 / spent][-PACED:]
+        return audio, starts
 
     def clip(self, body: dict[str, Any]) -> dict[str, Any]:
         text, voice, speed = spoken(body, self.default_voice)
@@ -1498,6 +1585,14 @@ def spoken(body: dict[str, Any], default_voice: str) -> tuple[str, str, float]:
 def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
+
+        def handle_one_request(self) -> None:
+            # A connection may stay silent between two requests: closed then, it would fail the
+            # one its client is just sending. A request that has begun must go on arriving.
+            self.connection.settimeout(None)
+            self.rfile.peek(1)
+            self.connection.settimeout(REQUEST_S)
+            super().handle_one_request()
 
         def do_GET(self) -> None:
             if not self.is_local():
@@ -1589,6 +1684,7 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
             if str(body.get('response_format') or 'wav') != 'wav':
                 raise Refused(400, 'only response_format "wav" is supported')
             audio, starts = service.synthesize(text, voice, speed, language_of(body), english_of(body))
+            self.connection.settimeout(wav_ms(audio) / 1000 + REQUEST_S)  # a client may take it as slowly as it plays it
             self.reply(200, 'audio/wav', audio, {'X-Word-Starts': ','.join(map(str, starts))} if starts else {})
 
         def is_local(self) -> bool:
@@ -1622,8 +1718,8 @@ def handler_for(service: Service, stop: Callable[[], None]) -> type[BaseHTTPRequ
                     self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionError):
-                self.close_connection = True  # the client went away
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True  # the client went away, or does not read
 
         def log_message(self, format: str, *args: object) -> None:
             pass  # quiet: the plugin reports errors itself
@@ -2012,9 +2108,9 @@ def main() -> int:
         return sub
 
     running = served('run', 'the service, in the foreground')
-    running.add_argument('--model', default='kokoro-v1.0.onnx')
+    running.add_argument('--model', default=MODEL)
     running.add_argument('--voices', default='voices.npz')
-    running.add_argument('--idle-minutes', type=float, default=float(os.environ.get('READALONG_IDLE_MINUTES') or 30))
+    running.add_argument('--idle-minutes', type=float, default=float(os.environ.get('READALONG_IDLE_MINUTES') or 10))
     running.set_defaults(act=run)
     starting = served('start', 'start the service in the background and wait until it answers')
     starting.add_argument('--seconds', type=float, default=60)

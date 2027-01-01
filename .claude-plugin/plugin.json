@@ -135,16 +135,21 @@
       "description": "With auto-read on, also read what Claude writes in the middle of its work, such as: I found the bug, now fixing it. If Claude writes faster than they are read, you hear the newest one next and the older ones are passed over. Stop silences them until Claude's answer. In the gear menu and /readalong, this is All in the Auto-read row.",
       "default": false
     },
-    "alert": {
-      "type": "boolean",
+    "alertMode": {
+      "type": "string",
       "title": "Alert when Claude waits",
-      "description": "Say aloud that Claude is waiting for you, as soon as a permission prompt or a question opens, and once more if it is still unanswered after 5 minutes. Answer, and it stops. A short question is read out. A command never is: only its program is named, so read the prompt before you accept.",
-      "default": false
+      "description": "Say aloud that Claude is waiting for you, as soon as a permission prompt or a question opens, and once more if it is still unanswered after 5 minutes. Answer, and it stops. auto, the default, is on with auto-read on, and off with it off. A short question is read out. A command never is: only its program is named, so read the prompt before you accept. While another session is being read, the chime rings at once, and the voice says it after. With auto-read off, an English answer that ends by asking you to decide, such as: Shall I delete it?, is called out too, instead of the chime.",
+      "options": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "default": "auto"
     },
     "chimeSound": {
       "type": "string",
       "title": "Chime",
-      "description": "The sound that says a session needs you: rise, two quick notes going up; ripple, a short run of notes; chord, one low chord; or off. auto, the default, is rise with auto-read on, and silent with it off. With auto-read on, it plays before each answer is read; an answer that finishes while another one is being read is not read, and you hear only its chime. With auto-read off, a chime you chose plays alone when an answer is ready, and when Claude is waiting for you, unless Alert when Claude waits is on, which says so; if Claude stops on an error, a falling sound plays in its place. To choose rise for that, pick it in the gear menu or /readalong: here, rise counts as auto, because it was the default up to 0.3.1. A reading you start yourself never chimes. In the gear menu and /readalong, each chime is heard as you pick it.",
+      "description": "The sound that says a session needs you: rise, two quick notes going up; ripple, a short run of notes; chord, one low chord; or off. auto, the default, is rise with auto-read on, and silent with it off. With auto-read on, it plays before each answer is read; an answer that finishes while another one is being read is not read, and you hear only its chime; if the other one is in another session, the voice then says that the answer is ready. With auto-read off, a chime you chose plays alone when an answer is ready, and when Claude is waiting for you, unless Alert when Claude waits is on, which says so; if Claude stops on an error, a falling sound plays in its place. To choose rise for that, pick it in the gear menu or /readalong: here, rise counts as auto, because it was the default up to 0.3.1. A reading you start yourself never chimes. In the gear menu and /readalong, each chime is heard as you pick it.",
       "options": [
         "auto",
         "rise",
@@ -157,7 +162,7 @@
     "micPause": {
       "type": "boolean",
       "title": "Pause for the microphone",
-      "description": "Pause the reading when a program starts using your microphone, for dictation or a call, and read no answer automatically meanwhile. Off keeps reading whatever uses the microphone. Choose it if a program on your computer uses the microphone all the time.",
+      "description": "Pause the reading when a program starts using your microphone, for dictation or a call, and read no answer automatically meanwhile: the voice says that it is ready once the microphone is free. Off keeps reading whatever uses the microphone. Choose it if a program on your computer uses the microphone all the time.",
       "default": true
     },
     "cues": {

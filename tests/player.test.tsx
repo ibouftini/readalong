@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { RenderSurface } from 'claude-code'
-import type { MockClock } from 'claude-code/testing'
+import type { Engine, MockClock } from 'claude-code/testing'
 
 import { CHEVRON, iconSvg } from '../hooks/icons'
 import type { IconName } from '../hooks/icons'
@@ -114,8 +114,10 @@ type Host = {
   setMic: (isOn: boolean) => void
   /** The service as it stands: installed, and answering. */
   state: { isInstalled: boolean; isUp: boolean }
-  /** The service stops on its idle timer, forgetting the clips it made; the plugin starts it again. */
+  /** The service stops, on its idle timer or in the middle of a sound, forgetting the clips it made; the plugin starts it again. */
   idleStop: () => void
+  /** The sentences the service cannot make. */
+  cannotSay: Set<string>
 }
 
 type On = Parameters<typeof mock.clock>[0]
@@ -182,6 +184,7 @@ function fakeMachine(
     opened: [],
     ran: [],
     checked: [],
+    cannotSay: new Set(),
     state,
     takeOver: () => {
       if (current !== null) finish(current, 'taken')
@@ -190,6 +193,7 @@ function fakeMachine(
     idleStop: () => {
       state.isUp = false
       clips.clear()
+      current?.wake()
       current = null
       heardOwner = null
     },
@@ -230,6 +234,8 @@ function fakeMachine(
       host.english.push(body.english ?? [])
       if (typeof body.upstream === 'string') host.upstreams.push(body.upstream)
       if (options.synthMs !== undefined) await clock.sleep(options.synthMs)
+      if (!state.isUp) return { deny: 'socket hang up' }
+      if (host.cannotSay.has(input)) return json({ error: 'synthesis failed (ValueError)', code: 'sentence-failed' }, 500)
       if (options.upstreamDown === true) return json({ error: `nothing answers at ${String(body.upstream)}`, code: 'server-down' }, 502)
       // With `wordMs`, each word starts that long after the one before.
       const words = options.wordMs === undefined ? [] : input.split(' ').map((_, i) => i * (options.wordMs ?? 0))
@@ -261,6 +267,7 @@ function fakeMachine(
       if (play === undefined) return json({ error: 'no such play', code: 'unknown-play' }, 404)
       const left = play.endsAt - clock.now()
       if (play.state === 'playing' && left > 0) await Promise.race([clock.sleep(Math.min(left, Number(body.seconds) * 1000)), play.ended])
+      if (!state.isUp) return { deny: 'socket hang up' }
       if (play.state === 'playing' && clock.now() >= play.endsAt) finish(play, 'done')
       return json({ state: play.state, error: '' })
     }
@@ -301,6 +308,7 @@ function fakeMachine(
     if (e.argv.includes('start') && options.startMs !== undefined) await clock.sleep(options.startMs)
     const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (e.argv.includes('--update')) return ok('{"state": "current"}\n')
+    if (e.argv.includes('stop')) host.idleStop()
     if (e.argv.includes('start')) {
       if (!state.isInstalled) return { value: { exitCode: 1, stdout: '', stderr: 'not installed\n', isStdoutTruncated: false, isStderrTruncated: false } }
       state.isUp = true
@@ -517,6 +525,66 @@ test('a reading that a microphone stops holds still, with no toast, and resumes 
   await press(ui, 'stop')
   await ui.unmount()
 })
+
+test('a microphone opened for a moment stops the reading at once, which goes on by itself a second later', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(1000)
+  host.setMic(true)
+  await clock.settle()
+  expect(await toggleShows(ui)).toBe('Resume')
+  await clock.advance(500)
+  host.setMic(false)
+  await clock.advance(499)
+  expect([await toggleShows(ui), host.played]).toEqual(['Resume', [heard(S1), heard(S2)]])
+  // The sentence it was stopped in, again. It asked first if the voice was free.
+  await clock.advance(1)
+  expect([await toggleShows(ui), host.played]).toEqual(['Pause', [heard(S1), heard(S2), heard(S2)]])
+  expect(host.listed).toEqual(['claim:take', 'claim:yield'])
+  await clock.advance(2000)
+  expect(host.played.at(-1)).toBe(heard(S3_SAID))
+  expect([await isIdle(ui), host.toasts]).toEqual([true, []])
+
+  // One that still records after that second holds it until a press, however soon it ends then.
+  await press(ui, 'read')
+  host.setMic(true)
+  await clock.advance(1100)
+  host.setMic(false)
+  await clock.advance(10_000)
+  expect(await toggleShows(ui)).toBe('Resume')
+  expect(host.listed.filter(claim => claim === 'claim:yield')).toHaveLength(2)
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+for (const [what, act, held] of [
+  ['the next sentence asked for', (_, ui) => press(ui, 'next'), 'Resume'],
+  ['play, which is not asked for twice,', (_, ui) => press(ui, 'read'), 'Pause'],
+  ['play then pause', async (_, ui) => [await press(ui, 'read'), await press(ui, 'read')], 'Resume'],
+  ['stop', (_, ui) => press(ui, 'stop'), undefined],
+  ['a message', $ => $.prompt.submit({ text: 'Go on', origin: { kind: 'composer' }, wait: false }), undefined],
+] as ReadonlyArray<readonly [string, ($: Engine, ui: Pressable) => Promise<unknown>, string | undefined]>) {
+  test(`in the second after a microphone stopped the reading, ${what} is what holds`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('prompt.submit', (_, e) => ({ text: e.text }))
+    const host = fakeMachine(on, clock)
+    const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+    await press(ui, 'read')
+    host.setMic(true)
+    await clock.advance(200)
+    host.setMic(false)
+    await act($, ui)
+    const before = host.played.length
+    await clock.advance(900)
+    expect([await toggleShows(ui), host.played.length, host.listed.includes('claim:yield')]).toEqual([held, before, false])
+    if (held !== undefined) await press(ui, 'stop')
+    await ui.unmount()
+  })
+}
 
 test('a microphone that starts while a new speed is made keeps the place and the speed', SLOW, async ($, on) => {
   const clock = mock.clock(on)
@@ -774,6 +842,7 @@ test('the speed stepper restarts the sentence at the new speed, and it is rememb
   await press(ui, 'faster')
   expect(await ui.find({ type: 'Text', text: '1.2×' })).toBeDefined()
   expect(host.stops).toBe(2)
+  await clock.advance(300)
   expect(host.played.at(-1)).toBe(heard(S1, 1.2))
   expect(host.said).toContain('First sentence here. @1.2')
   expect(await litColour(ui, S1)).toBe(YELLOW)
@@ -786,6 +855,31 @@ test('the speed stepper restarts the sentence at the new speed, and it is rememb
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await press(ui, 'read')
   expect(host.said[host.said.length - 3]).toBe('First sentence here. @1.1')
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('clicks on the speed that follow each other cost one sentence, asked for 0.3 s after the last; none already made is waited for', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await press(ui, 'faster')
+  expect([await ui.find({ type: 'Text', text: '1.1×' }), host.stops, await toggleShows(ui)]).toEqual([expect.anything(), 1, 'Loading'])
+  await clock.advance(200)
+  await press(ui, 'faster')
+  await clock.advance(299)
+  expect(host.played).toEqual([heard(S1)])
+  await clock.advance(1)
+  expect(host.played).toEqual([heard(S1), heard(S1, 1.2)])
+  expect(host.said.filter(said => said.endsWith('@1.1'))).toEqual([])
+
+  // Back to 1×, where this sentence was made before: by way of 1.1×, which costs nothing either.
+  await press(ui, 'slower')
+  await press(ui, 'slower')
+  expect(host.played.at(-1)).toBe(heard(S1))
+  expect(host.said.filter(said => said.endsWith('@1.1'))).toEqual([])
   await press(ui, 'stop')
   await ui.unmount()
 })
@@ -1182,6 +1276,129 @@ test('a reading paused while the service stopped on its idle timer resumes, its 
   await press(ui, 'stop')
   await ui.unmount()
 })
+
+test('a voice that stops in the middle of a reading is started again, and the reading goes on from that sentence; once for each', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  const starts = () => host.ran.filter(ran => ran[1] === 'start').length
+  await press(ui, 'read')
+  await clock.advance(1500)
+  host.idleStop()
+  await clock.settle()
+  expect([starts(), host.played]).toEqual([1, [heard(S1), heard(S2), heard(S2)]])
+  // It takes the voice from no one: another session may have been given it meanwhile.
+  expect(host.listed).toEqual(['claim:take', 'claim:yield'])
+  await clock.advance(1000)
+  expect([host.played.at(-1), host.toasts]).toEqual([heard(S3_SAID), []])
+  // The next sentence has a start of its own, and one only.
+  host.idleStop()
+  await clock.settle()
+  expect([starts(), host.played.at(-1)]).toEqual([2, heard(S3_SAID)])
+  host.idleStop()
+  await clock.settle()
+  expect([starts(), await ui.find({ type: 'Text', text: /^The voice does not answer\./ })]).toEqual([2, expect.anything()])
+  await ui.unmount()
+})
+
+test('a voice that stops while a sentence is made is started again, and makes it', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { synthMs: 300 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  await clock.advance(100)
+  host.idleStop()
+  await clock.advance(600)
+  expect([host.ran.filter(ran => ran[1] === 'start').length, host.played, host.toasts]).toEqual([1, [heard(S1)], []])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('a voice started again for a reading gives way: a microphone that records by then holds it still', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock, { startMs: 3000 })
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  await press(ui, 'read')
+  host.idleStop()
+  await clock.advance(1000)
+  host.setMic(true)
+  await clock.advance(5000)
+  expect([await toggleShows(ui), host.played]).toEqual(['Resume', [heard(S1)]])
+  await press(ui, 'stop')
+  await ui.unmount()
+})
+
+test('a voice stopped from /readalong, or removed, is not started again by the reading it cut off', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  const starts = () => host.ran.filter(ran => ran[1] === 'start').length
+  await press(ui, 'read')
+  await $.command.run({ command: 'readalong', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  await clock.settle()
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await press(panel, 'panel:quit')
+  await clock.advance(5000)
+  expect([starts(), await toggleShows(ui), host.played]).toEqual([0, 'Resume', [heard(S1)]])
+  // Play is the next press, which starts it.
+  await press(ui, 'read')
+  expect([starts(), host.played]).toEqual([1, [heard(S1), heard(S1)]])
+
+  await clock.advance(60_000)
+  await press(ui, 'read')
+  host.state.isInstalled = false
+  host.idleStop()
+  await clock.settle()
+  expect([starts(), (await ui.find({ key: 'install' }))?.props.label]).toEqual([1, 'Install the voice'])
+  for (const drawn of [panel, ui]) await drawn.unmount()
+})
+
+test('one sentence that cannot be made is passed over, and asked for again by a step back; two in a row end the reading', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  const ui = await $.ui.mount({ ...reply(), surface: 'vscode' })
+  const box = { type: 'Text', text: /^The voice could not say this sentence\./ }
+  host.cannotSay.add(S2)
+  await press(ui, 'read')
+  await clock.advance(1000)
+  expect([host.played, await ui.find(box), host.toasts]).toEqual([[heard(S1), heard(S3_SAID)], undefined, []])
+  host.cannotSay.clear()
+  await press(ui, 'previous')
+  expect(host.played.at(-1)).toBe(heard(S2))
+  await press(ui, 'stop')
+
+  const before = host.played.length
+  for (const said of [S1, S2]) host.cannotSay.add(said)
+  await press(ui, 'restart')
+  await clock.advance(1000)
+  expect([host.played.length, await ui.find(box)]).toEqual([before, expect.anything()])
+  await ui.unmount()
+})
+
+for (const [what, text, ahead] of [
+  ['short sentences are made about 20 seconds ahead, as many as that takes', Array.from({ length: 30 }, (_, i) => `Step number ${i + 10} is done.`).join(' '), 14],
+  ['long ones are made two ahead', Array.from({ length: 8 }, (_, i) => `Sentence ${i} ${'goes on and on '.repeat(9)}to its end.`).join(' '), 2],
+] as const) {
+  test(`so a busy computer does not silence the voice, ${what}`, SLOW, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    const host = fakeMachine(on, clock)
+    const ui = await $.ui.mount({ ...reply('msg-1', text), surface: 'vscode' })
+    await press(ui, 'read')
+    await clock.settle()
+    expect([host.played.length, host.said.length]).toEqual([1, 1 + ahead])
+    await clock.advance(1000)
+    expect([host.played.length, host.said.length]).toEqual([2, 2 + ahead])
+    await press(ui, 'stop')
+    await ui.unmount()
+  })
+}
 
 test('following words with a voice that times none, the sentence is lit, and a toast says why', SLOW, async ($, on) => {
   const clock = mock.clock(on)
@@ -1631,7 +1848,8 @@ test('while another session is heard, an answer read automatically gives way: on
   on('turn.complete', (_, e) => ({ text: e.answer }))
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
-  await clock.advance(5000)
+  // Until the voice is asked for again, to tell of it (alert.test.tsx).
+  await clock.advance(4900)
   expect(host.listed).toEqual(['claim:yield'])
   expect(host.played).toEqual(['rise (over)'])
   expect(host.said).toEqual([])
@@ -1648,13 +1866,34 @@ test('while a microphone records, an answer read automatically is not read, and 
   on('turn.complete', (_, e) => ({ text: e.answer }))
   const ui = await $.ui.mount({ ...reply('msg-9', ANSWER), surface: 'vscode' })
   await $.turn.complete(answered(ANSWER))
-  await clock.advance(5000)
+  // Until the voice is asked for again, to tell of it (alert.test.tsx).
+  await clock.advance(4900)
   expect(host.listed).toEqual(['claim:yield'])
   expect(host.played).toEqual([])
   expect(host.said).toEqual([])
   expect(await isIdle(ui)).toBe(true)
   await ui.unmount()
 })
+
+for (const [autoRead, chimeSound] of [[true, 'rise'], [false, 'ripple']] as const) {
+  test(`the line Claude Code writes for a turn with no words is no answer, with auto-read ${autoRead ? 'on' : 'off'}: not read, no chime, never the last answer`, { ...SLOW, options: { autoRead, chimeSound } }, async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    const host = fakeMachine(on, clock)
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    await $.turn.complete(answered(ANSWER))
+    await clock.advance(5000)
+    const before = [...host.played]
+    await $.turn.complete(answered('No response requested.'))
+    await clock.advance(5000)
+    expect(host.played).toEqual(before)
+    const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+    await press(panel, 'panel:read')
+    await clock.settle()
+    expect(host.played.slice(before.length)).toEqual([heard(A1)])
+    await panel.unmount()
+  })
+}
 
 test('while another session is heard, with the chime off, an answer read automatically makes no sound', { ...SLOW, options: { autoRead: true, chimeSound: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
@@ -2120,6 +2359,20 @@ test('/readalong reads the last answer by keyboard, and shows the sentence being
   expect(await panel.find({ key: 'panel:read' })).toBeDefined()
   await panel.unmount()
   await shown.unmount()
+})
+
+test('/readalong shows the sentence as the reply has it, not as it is spelled for the voice', { ...SLOW, options: { chimeSound: 'off' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  const host = fakeMachine(on, clock)
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await $.turn.complete(answered('Use the `tests/run.ts` file with kubectl.'))
+  await press(panel, 'panel:read')
+  expect(host.played).toEqual([heard('Uze the run dot ts file with cube-control.')])
+  expect(await panel.find({ type: 'Text', text: 'Use the tests/run.ts file with kubectl.' })).toBeDefined()
+  await panel.unmount()
 })
 
 test('/readalong offers the voices by name, and takes a colour by its hex code', SLOW, async ($, on) => {

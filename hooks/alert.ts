@@ -10,7 +10,13 @@
 // that of an answer would say that all is well.
 //
 // It waits its turn: said between two sentences of this session's own reading, which goes on after
-// it, and once the voice is free when another session is read or a microphone records.
+// it, and once the voice is free when another session is read or a microphone records. Over another
+// session's reading the chime rings once, at once, so the person knows before that reading ends.
+//
+// Two other things call, once each. An answer, with auto-read off, that ends by asking the person to
+// decide (`questionIn`): the question is said in the chime's place. And an answer that auto-read could
+// not read, as another session was read or a microphone recorded: once the voice is free it says that
+// the answer is ready, alert or not, for an hour at most.
 //
 // What is said is short, and only what is certain: the tool, and the program or file by its name.
 // Never the command, its path or its arguments, which may hold a secret; nor Claude's description
@@ -24,12 +30,13 @@
 import type { EngineInterface, SessionState, Timer } from 'claude-code'
 
 import { newestReply, noteEngineLine, unreadLanguage, voiceOf } from './answers'
+import { languageOf, QUOTED } from './language'
 import { nameToSay, UNSAYABLE } from './naming'
-import { settingNow } from './picks'
+import { callingChime, settingNow } from './picks'
 import { entryOf, noteProblem } from './problems'
 import type { ProblemName } from './problems'
-import { chimeAlone, chimeOver, dropBetween, isReadingOn, isUnheard, makeClip, sayBetween } from './reader'
-import type { Line } from './reader'
+import { chimeAlone, chimeOver, dropBetween, isHeld, isReadingOn, isUnheard, makeClip, sayBetween } from './reader'
+import type { Busy, Line } from './reader'
 import { showProblem } from './report'
 import { call, ensureUp, playOut, problemOf } from './service'
 import type { Problem } from './service'
@@ -44,6 +51,8 @@ const SETTLE_MS = 500
 const AGAIN_MS = 5 * 60_000
 /** How long until the voice is asked for again, while it is another's or a microphone records. */
 const RETRY_MS = 5_000
+/** How long an answer that could not be read is worth telling of. */
+const READY_MS = 60 * 60_000
 
 /** What the engine asked the person: the tool, and what it was called with. */
 export type Ask = { tool: string; input: unknown }
@@ -51,22 +60,28 @@ export type Ask = { tool: string; input: unknown }
 /** How a turn of Claude's ended on an error: refused, or with part of an answer written. */
 export type Stop = { isRefused: boolean; isCut: boolean; ms: number }
 
-/** One prompt that waits, or a stop to be told. */
+/** One prompt that waits; or what is told once: a stop, a question an answer ends with, or an answer that could not be read. */
 type Wait = {
   reason?: SessionState['waitingFor']
   stop?: Stop
   /** Which problem that stop is, once its kind is known. */
   name?: ProblemName
+  question?: string
+  /** That answer, by its mark, and until when it is told. */
+  ready?: { mark: string; until: number }
   timer?: Timer
   /** Whether it was answered, or gave way to another. */
   isOver: boolean
   /** Whether it has been called out once. */
   isSaid: boolean
+  /** Whether the chime has rung for it over another session's reading. */
+  isRung?: boolean
   /** The name the call holds the voice under, while it does. */
   owner?: string
 }
 
 let waiting: Wait | null = null
+const isToldOnce = (w: Wait) => w.stop !== undefined || w.question !== undefined || w.ready !== undefined
 /** What was asked since the session last waited for nothing. */
 let asks: Ask[] = []
 
@@ -113,6 +128,52 @@ export function noteEnd($: $, s: Settings, stop?: Stop) {
   }
 }
 
+/** Calls the person to the question an answer ends with (`questionIn`). */
+export function noteQuestion($: $, s: Settings, question: string) {
+  dropCall($)
+  waiting = { question, isOver: false, isSaid: false }
+  later($, s, waiting, SETTLE_MS)
+}
+
+/** Whether a microphone kept the last answer from being read, and has not been found free since; and whether the person was told of one that stays so. */
+let isMicKept = false
+let isMicTold = false
+
+/** Notes how auto-read fared with an answer, by its `mark`: where the voice was `busy`, it tells of the answer once it is free. */
+export async function noteRead($: $, s: Settings, mark: string, busy: Busy | undefined) {
+  if (busy === 'mic') {
+    const isStill = isMicKept && !isMicTold
+    isMicTold ||= isStill
+    $.ui.toast(
+      isStill
+        ? 'Not read: a program keeps using your microphone. To hear answers all the same, turn off "Pause for the microphone" in readalong\'s settings'
+        : 'This answer is ready, and not read: a program is using your microphone',
+    )
+  }
+  isMicKept = busy === 'mic'
+  const until = (await $.clock.now()) + READY_MS
+  // A prompt that came meanwhile goes before it.
+  if (busy === undefined || (waiting !== null && !isToldOnce(waiting))) return
+  dropCall($)
+  waiting = { ready: { mark, until }, isOver: false, isSaid: false }
+  later($, s, waiting, RETRY_MS)
+}
+
+/** Looks, as a turn begins, whether the microphone that kept the last answer from being read is free by now: one used to dictate is. */
+export async function lookAtMic($: $, s: Settings) {
+  const owner = crypto.randomUUID()
+  if (isMicKept && (await claimFor($, s, owner)) === 'granted') await call($, '/v1/release', { owner })
+}
+
+/** Claims the voice for a call where no one is read and no microphone records, and gives what came of it. */
+async function claimFor($: $, s: Settings, owner: string): Promise<'granted' | 'failed' | Busy> {
+  const claimed = await call($, '/v1/claim', { owner, yields: true, ignores_mic: !(await settingNow($, s, 'micPause')) })
+  if (!claimed.ok) return 'failed'
+  const isMic = claimed.data.reason === 'mic'
+  isMicKept &&= isMic
+  return claimed.data.granted === true ? 'granted' : isMic ? 'mic' : 'heard'
+}
+
 /** Which problem a stop is. A limit or the account comes first: "write continue" would not help. */
 function nameOf({ isRefused, isCut }: Stop): ProblemName {
   if (isRefused) return 'claude-refused'
@@ -123,9 +184,10 @@ function nameOf({ isRefused, isCut }: Stop): ProblemName {
 
 /** Notes what the session is doing: a prompt that waits is called out, and one no longer there is not. */
 export function noteState($: $, s: Settings, now: SessionState) {
-  // A stop is told all the same as the session rests after it, or as Claude Code opens its own menu for a limit.
-  if (waiting?.stop !== undefined && (now.status === 'idle' || (now.waitingFor === 'dialog open' && asks.length === 0))) return
-  dropCall($)
+  // What is told once is told all the same as the session rests after it, or as Claude Code opens its own menu for a limit.
+  if (waiting !== null && isToldOnce(waiting) && (now.status === 'idle' || (now.waitingFor === 'dialog open' && asks.length === 0))) return
+  // An answer not heard yet is told after a turn of Claude's own too, as when a background task ends.
+  if (waiting?.ready === undefined || !isHeld(waiting.ready.mark) || now.status === 'waiting') dropCall($)
   if (now.status !== 'waiting') {
     asks = []
     return
@@ -172,23 +234,36 @@ async function callOut($: $, s: Settings, w: Wait) {
     w.name = nameOf(w.stop)
     noteProblem($, w.name, failure)
   }
-  if (!(await settingNow($, s, 'alert')) && !(w.stop !== undefined && (await settingNow($, s, 'autoRead')))) return ring($, s, w)
+  if (w.ready !== undefined) {
+    if (!isHeld(w.ready.mark) || (await $.clock.now()) > w.ready.until || !(await settingNow($, s, 'autoRead'))) return
+  } else if (!(await settingNow($, s, 'alert')) && !(w.stop !== undefined && (await settingNow($, s, 'autoRead')))) return ring($, s, w)
   if (w.isOver) return
   const problem = await ensureUp($, s)
   if (problem !== null) return cannotCall($, s, problem)
+  // An answer's turn comes after a reading here, not in the middle of it.
+  const isSaid = isReadingOn() && w.ready === undefined ? await sayAmid($, s, w) : await sayAlone($, s, w)
+  if (isSaid === undefined || w.isOver || (isSaid && (w.isSaid || isToldOnce(w)))) return
+  later($, s, w, isSaid ? AGAIN_MS : RETRY_MS)
+  w.isSaid ||= isSaid
+}
+
+/** Makes what is said of a call, for the `owner` that holds the voice; undefined when it is over meanwhile, or cannot be made, which a box says. */
+async function clipsFor($: $, s: Settings, w: Wait, owner = ''): Promise<string[] | undefined> {
   const [speed, voice, lines] = await Promise.all([settingNow($, s, 'speed'), settingNow($, s, 'voice'), linesFor($, s, w)])
   const clips: string[] = []
   for (const line of lines) {
-    const made = w.isOver ? undefined : await makeClip($, s, line, speed, voice, '')
-    if (made === undefined) return
-    if (!made.ok) return cannotCall($, s, problemOf(made, 'sentence-failed'))
+    const made = w.isOver ? undefined : await makeClip($, s, line, speed, voice, owner)
+    if (made?.ok === false) await cannotCall($, s, problemOf(made, 'sentence-failed'))
+    if (made?.ok !== true) return undefined
     clips.push(String(made.data.clip))
   }
-  if (w.isOver) return
-  const isSaid = isReadingOn() ? await sayBetween(clips) : await sayAlone($, s, w, clips)
-  if (w.isOver || (isSaid && (w.isSaid || w.stop !== undefined))) return
-  later($, s, w, isSaid ? AGAIN_MS : RETRY_MS)
-  w.isSaid ||= isSaid
+  return w.isOver ? undefined : clips
+}
+
+/** Says a call between two sentences of this session's reading: false when it ended or paused first, undefined when there is nothing to say. */
+async function sayAmid($: $, s: Settings, w: Wait): Promise<boolean | undefined> {
+  const clips = await clipsFor($, s, w)
+  return clips === undefined ? undefined : sayBetween(clips)
 }
 
 /** Rings the chime for a prompt that is not said, with auto-read off; once a microphone is done, if one records. */
@@ -199,23 +274,31 @@ async function ring($: $, s: Settings, w: Wait) {
   else await cannotCall($, s, rung)
 }
 
-/** Says `clips` with nothing being read here; false when the voice is another session's, or a microphone records. */
-async function sayAlone($: $, s: Settings, w: Wait, clips: readonly string[]): Promise<boolean> {
+/**
+ * Says a call with nothing being read here: false when the voice is another session's, or a microphone
+ * records, and undefined when there is nothing to say. The voice is asked for before anything is made.
+ */
+async function sayAlone($: $, s: Settings, w: Wait): Promise<boolean | undefined> {
   // A new name each time: the service refuses for good one that a microphone stopped.
   const owner = crypto.randomUUID()
-  const claimed = await call($, '/v1/claim', { owner, yields: true, ignores_mic: !(await settingNow($, s, 'micPause')) })
-  // While another session is read, a stop is told by its sound: one limit may stop several sessions at once.
-  if (w.stop !== undefined && claimed.ok && claimed.data.reason === 'heard') {
-    await cannotCall($, s, await chimeOver($, s, 'down', owner))
-    return true
+  const claimed = await claimFor($, s, owner)
+  // Over another session's reading it rings, once. That is all of a stop, by its own sound, as one limit
+  // may stop several sessions at once; and an answer has rung as it came.
+  if (claimed === 'heard' && !w.isOver && !w.isRung && w.ready === undefined) {
+    w.isRung = true
+    const sound = w.stop === undefined ? await callingChime($, s) : 'down'
+    if (sound !== 'off') await cannotCall($, s, await chimeOver($, s, sound, owner))
+    if (w.stop !== undefined) return true
   }
-  if (!claimed.ok || claimed.data.granted !== true) return false
+  if (claimed !== 'granted') return false
   w.owner = owner
+  const clips = await clipsFor($, s, w, owner)
   let ended = 'done'
   let problem: Problem | null = null
-  for (const clip of clips) if (ended === 'done' && !w.isOver) ({ ended, problem = null } = await playOut($, { clip }, owner, s.player))
+  for (const clip of clips ?? []) if (ended === 'done' && !w.isOver) ({ ended, problem = null } = await playOut($, { clip }, owner, s.player))
   w.owner = undefined
   await call($, '/v1/release', { owner })
+  if (clips === undefined) return undefined
   await cannotCall($, s, problem)
   return !isUnheard(ended)
 }
@@ -224,13 +307,17 @@ async function sayAlone($: $, s: Settings, w: Wait, clips: readonly string[]): P
 async function linesFor($: $, s: Settings, w: Wait): Promise<Line[]> {
   const rules = await voiceOf($, s)
   const name = await nameToSay($, { always: true })
+  // "In Login bug" alone may be taken for what the sentence is about: it is a session's name.
+  const where = name === undefined ? '' : `In session ${name}, `
+  if (w.ready !== undefined) return parse(`${where}${where === '' ? 'The' : 'the'} answer is ready.`, rules).sentences
+  if (w.question !== undefined) return [`${where}Claude asks:`, w.question].flatMap(said => parse(said, rules).sentences)
   // Two prompts at once, as a subagent's beside Claude's: which one shows is not known, so neither is named.
   const ask = asks.length === 1 ? asks[0] : undefined
   const questions = ask?.tool === 'AskUserQuestion' ? questionsIn(ask.input) : []
   const isAnswer = questions.length > 0 || w.reason === 'input needed'
   const what = isAnswer ? `answer${questions.length > 1 ? ` to ${questions.length} questions` : ''}` : `OK${ask === undefined ? '' : wanted(ask)}`
   const { what: stopped, todo } = w.name === undefined ? { what: '', todo: '' } : entryOf(w.name)
-  const said = `${name === undefined ? '' : `In ${name}, `}${stopped === '' ? `Claude is ${w.isSaid ? 'still ' : ''}waiting for your ${what}.` : `${stopped} ${todo}`.trim()}`
+  const said = `${where}${stopped === '' ? `Claude is ${w.isSaid ? 'still ' : ''}waiting for your ${what}.` : `${stopped} ${todo}`.trim()}`
   // A question short enough to keep in mind is asked, to be thought about on the way back.
   const [question = ''] = questions.length === 1 ? questions : []
   const isAsked = question !== '' && question.length <= 120 && !UNSAYABLE.test(question) && (await unreadLanguage($, s, question)) === null
@@ -285,4 +372,45 @@ function questionsIn(input: unknown): string[] {
 
 function fieldIn(input: unknown, key: string): unknown {
   return typeof input === 'object' && input !== null ? Object.entries(input).find(([name]) => name === key)?.[1] : undefined
+}
+
+/** How a question for a decision opens: its sentence, or a part of it after a comma, a colon or a dash. Only these, as a question missed costs less than a call for nothing. */
+const DECISIONS = [
+  String.raw`(?:shall|should) (?:I|we)`,
+  String.raw`(?:may|can) I`,
+  String.raw`(?:(?:do|would) you (?:want|like|prefer)|want) (?:me|us) to`,
+  String.raw`(?:do you want|would you like) to (?:proceed|continue|go ahead|keep|merge|commit|push|deploy|delete|remove|replace|use|start|stop|run)`,
+  String.raw`(?:do|would) you prefer`,
+  String.raw`would you rather`,
+  String.raw`which (?:one|option|approach|way|version|of (?:these|those|them|the))`,
+  String.raw`which(?: \w+){0,3} (?:(?:should|shall) (?:I|we)|(?:do|would) you (?:want|like|prefer))`,
+  String.raw`(?:how|what|where|when) (?:(?:should|shall) (?:I|we)|(?:do you want|would you like) me to)`,
+  String.raw`how (?:do you want|would you like) to`,
+  String.raw`(?:(?:is|would) it (?:be )?)?(?:ok|okay|fine|all right|alright) (?:to|if (?:I|we)|for me to|with you (?:to|if))`,
+  String.raw`is (?:this|that|it) (?:ok|okay|all right|alright)`,
+  String.raw`are you (?:ok|okay|fine|happy) with`,
+  String.raw`(?:proceed|go ahead|continue)(?: with [^?]*)?\?$`,
+]
+const DECISION = new RegExp(String.raw`(?:^|[,;:–—][*_]* |\b(?:and|or|so|then) )[*_]*(?:${DECISIONS.join('|')})(?!\w)`, 'i')
+/** An offer, or good manners, which waits for nothing. */
+const POLITE = /\b(?:anything|something|what|who|where) else\b|\bhelp (?:you|with)\b|\bmore details?\b|\bfurther\b|\bdo next\b|\b(?:explain|elaborate|clarify|walk you)\b/i
+
+/**
+ * The question an English answer ends with, where it asks the person to decide something and is short
+ * enough to keep in mind: "Shall I delete it?", not "Does that help?". It is the last sentence of the
+ * answer's last paragraph, and not one quoted, or in code, a list or a heading.
+ */
+export function questionIn(answer: string): string | undefined {
+  const last = answer.trim().split(/\n\s*\n/).at(-1) ?? ''
+  const isPlain = !/^(?: {4}|\t| {0,3}[>#|])|```|~~~/m.test(last) && !/^ *(?:[-*+]|\d+[.)]) /.test(last.split('\n').at(-1) ?? '')
+  // A paragraph of a block of code that was not closed yet, blank lines and all.
+  const isInCode = (answer.match(/^ {0,3}(?:```|~~~)/gm)?.length ?? 0) % 2 === 1
+  if (!isPlain || isInCode || languageOf(answer).code !== 'en') return undefined
+  // What is quoted or in code stands as marks, each in its place, so nothing in it opens or ends a question.
+  const marked = last.replace(/`+[^`]*`+/g, code => '~'.repeat(code.length)).replace(QUOTED, quoted => '~'.repeat(quoted.length)).replace(/\n/g, ' ')
+  const starts = [...marked.matchAll(/[.!?…][*_)]*\s+/g)].map(end => end.index + end[0].length)
+  const from = starts.at(-1) ?? 0
+  const bare = marked.slice(from).replace(/[*_]+$/, '')
+  const question = last.slice(from).replace(/\n/g, ' ')
+  return bare.endsWith('?') && question.length <= 120 && DECISION.test(bare) && !POLITE.test(bare) && !UNSAYABLE.test(question) ? question : undefined
 }

@@ -42,7 +42,7 @@ const PANEL = {
 } as const
 
 type On = Parameters<typeof mock.clock>[0]
-type Given = { protocol?: number; updated?: string; play?: object; clip?: object; uname?: string; code?: string; version?: string; claude?: string }
+type Given = { health?: object; lacks?: RegExp; cannotSay?: string; protocol?: number; updated?: string; play?: object; clip?: object; uname?: string; code?: string; version?: string; claude?: string }
 
 /** A computer whose every name, path, address and message holds the secret word; `given` is how its voice stands. */
 function computer(on: On, given: Given = {}) {
@@ -60,7 +60,7 @@ function computer(on: On, given: Given = {}) {
   on('session.surfaces', () => ({ value: ['terminal' as const] }))
   on('classic.UserPromptSubmit', () => ({}))
   on('command.register', ($, e) => ({ value: { command: e.name } }))
-  on('fs.exists', () => ({ value: true }))
+  on('fs.exists', ($, e) => ({ value: !given.lacks?.test(e.path) }))
   on('fs.read', ($, e) => ({
     value: e.path.endsWith('ready.json') ? `{"version": "${given.version ?? '0.3.1'}", "who": "${SECRET}"}` : e.path.endsWith('plugin.json') ? `{"version": "${given.version ?? '0.4.0'}"}` : e.path.endsWith('.jsonl') ? `{"type":"custom-title","customTitle":"${SECRET}"}` : SECRET,
   }))
@@ -77,7 +77,8 @@ function computer(on: On, given: Given = {}) {
   })
   on('http.fetch', ($, e) => {
     const route = new URL(e.url).pathname
-    if (route === '/health') return json({ service: 'readalong', protocol: given.protocol ?? 6, model: true, since: 0, sessions: 2 })
+    if (route === '/health') return json({ service: 'readalong', protocol: given.protocol ?? 6, model: true, since: 0, sessions: 2, ...given.health })
+    if (route === '/v1/clips' && given.cannotSay !== undefined && String(e.init?.body).includes(given.cannotSay)) return json({ code: 'sentence-failed', error: 'synthesis failed (ValueError)' }, 500)
     if (route === '/v1/clips') return given.clip === undefined ? json({ clip: 'c', words: [], ms: 1000 }) : json(given.clip, 502)
     if (route === '/v1/play') return json(given.play ?? { play: 'p', state: 'done' })
     return json({ granted: true, sessions: 2 })
@@ -149,7 +150,41 @@ test('what a file or a system says is reported only where it is a value expected
   await panel.unmount()
 })
 
-test('a sentence that cannot be said is logged by its number, with neither the sentence nor the name of the session', { ...SLOW, options: { autoRead: true, alert: true } }, async ($, on) => {
+const VOICE_LINE = 'Voice: installed 0.4.0, up to date, answers, model yes, sound no'
+for (const [what, given, said] of [
+  ['how fast speech is made is in the report', { health: { pace: 3.2 } }, `${VOICE_LINE}, makes speech 3.2 times as fast as it is said`],
+  ['before any is made, the report says it is not measured', { health: { pace: null } }, `${VOICE_LINE}, speed not measured yet`],
+  ['a voice that tells no speed has none in the report', {}, VOICE_LINE],
+  ['what is no number is no speed', { health: { pace: SECRET } }, VOICE_LINE],
+  ['the model that times words is the model, alone', { lacks: /v1\.0\.onnx$/ }, VOICE_LINE],
+  ['the model that times no words is one too', { lacks: /timed\.onnx$/ }, VOICE_LINE],
+  ['with neither, there is no model', { lacks: /\.onnx$/ }, VOICE_LINE.replace('model yes', 'model no')],
+] as const) {
+  test(what, { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+    const c = computer(on, { version: '0.4.0', ...given })
+    const panel = await $.ui.mount(PANEL)
+    await panel.press({ key: 'panel:report' })
+    await panel.press({ key: 'trouble:copy' })
+    const lines = c.copied[0]?.split('\n') ?? []
+    // The alert goes with auto-read: what is in force is what is reported.
+    expect([lines[2], lines[3]?.slice(0, 51)]).toEqual([said, 'Settings: auto-read answers, chime rise, alert on, '])
+    await panel.unmount()
+  })
+}
+
+test('a sentence passed over in a reading is counted in the report, and logged without its words', SLOW, async ($, on) => {
+  const c = computer(on, { cannotSay: 'Second' })
+  const ui = await $.ui.mount({ ...REPLY, props: { text: `First of ${SECRET}. Second of ${SECRET}. Third of ${SECRET}.`, isFirstOfReply: true } })
+  await ui.press({ key: 'read' })
+  const panel = await $.ui.mount(PANEL)
+  await panel.press({ key: 'panel:report' })
+  await panel.press({ key: 'trouble:copy' })
+  expect(c.copied[0]?.split('\n').at(-1)).toBe('Earlier in this session: RA-31, once')
+  expect([c.logged, c.copied[0]?.includes(SECRET)]).toEqual([['RA-31 sentence-failed: synthesis failed (ValueError) [sentence-failed]'], false])
+  for (const drawn of [panel, ui]) await drawn.unmount()
+})
+
+test('a sentence that cannot be said is logged by its number, with neither the sentence nor the name of the session', { ...SLOW, options: { autoRead: true, alertMode: 'on' } }, async ($, on) => {
   const c = computer(on, { clip: { code: 'sentence-failed', error: 'synthesis failed (ValueError)' } })
   await $.classic.UserPromptSubmit({ prompt: 'x', session_title: SECRET })
   const ui = await $.ui.mount(REPLY)

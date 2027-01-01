@@ -303,7 +303,8 @@ export async function sayClosed($: $): Promise<void> {
 
 /** What the voice is doing, for the `/readalong` panel: running, and since when, or why not. */
 export type VoiceStatus =
-  | { state: 'running'; since: number; sessions: number; port: number; home: string }
+  /** `pace`: how many seconds of speech it makes in one, null before it has made any; undefined where an older voice does not say. */
+  | { state: 'running'; since: number; sessions: number; pace: number | null | undefined; port: number; home: string }
   | { state: 'stopped' | 'not-installed' | 'other'; port: number; home: string }
 
 export async function voiceStatus($: $): Promise<VoiceStatus> {
@@ -315,15 +316,26 @@ export async function voiceStatus($: $): Promise<VoiceStatus> {
     if (said?.service !== 'readalong') return { state: 'other', ...where }
     const since = typeof said.since === 'number' ? said.since : 0
     const sessions = typeof said.sessions === 'number' ? said.sessions : 0
-    return { state: 'running', since, sessions, ...where }
+    const pace = typeof said.pace === 'number' || said.pace === null ? said.pace : undefined
+    return { state: 'running', since, sessions, pace, ...where }
   } catch {
     return { state: (await isInstalled($, p)) ? 'stopped' : 'not-installed', ...where }
   }
+}
+
+/** When the voice was last stopped from `/readalong`, in any session: kept in `$.store`, which they share. */
+const STOPPED = 'voiceStopped'
+
+/** Whether the person has just stopped the voice: a reading that it cut off must not start it again. */
+export async function isStoppedByHand($: $): Promise<boolean> {
+  const at = await $.store.get(STOPPED).catch((err: unknown) => $.ui.log(`whether the voice was stopped by hand is not known: ${String(err)}`, { to: 'debug' }))
+  return typeof at === 'number' && Math.abs((await $.clock.now()) - at) < 60_000
 }
 
 /** Stops the voice now, for every session; the next press starts it again. */
 export async function stopVoice($: $): Promise<void> {
   const p = await place($)
   if (!(await $.fs.exists(p.python))) return
+  await $.store.set(STOPPED, await $.clock.now()).catch((err: unknown) => $.ui.log(`that the voice was stopped by hand was not kept: ${String(err)}`, { to: 'debug' }))
   await $.process.run([p.python, '-I', serveOf(p), 'stop', '--data', p.home, '--port', String(p.port)], { timeoutMs: 30_000 }).catch(() => undefined)
 }

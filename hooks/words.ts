@@ -23,9 +23,16 @@ export type Scale = 'K' | 'M' | 'B' | 'T'
 /**
  * What is said in the place of a part that is not read: a code block and how many lines it has, a
  * table and its rows, display maths, an address, an image before its description; and of a task,
- * whether its box is ticked.
+ * whether its box is ticked. `in` is between a block's lines and the language they are in, "3 lines
+ * of Python", and `run` a block of shell, for one command and for several.
  */
-export type Cues = { code: string; table: string; row: Unit; formula: string; link: string; image: string; done: string; todo: string }
+export type Cues = { code: string; in: string; run: Unit; table: string; row: Unit; formula: string; link: string; image: string; done: string; todo: string }
+
+/** The keys a Mac's menus write as ⌘ ⌥ ⌃ ⇧ ↩, in that order. */
+type Keys = readonly [command: string, option: string, control: string, shift: string, enter: string]
+
+/** What is written, and what is said for it. */
+type Rule = readonly [RegExp, string | ((whole: string, ...rest: any[]) => string)]
 
 export type Words = {
   /** A date, from its day, its month's number and its year, after the text `before` it. */
@@ -52,13 +59,18 @@ export type Words = {
   per: string
   /** What is said for the parts of a reply that are drawn and not read. */
   cues: Cues
+  /** What ✅, ❌ and ⚠️ are called. */
+  signs: Readonly<Record<'check' | 'cross' | 'warning', string>>
+  keys: Keys
   /** What is said for a key or a password, which is not read; and where it is, after "your key is". */
   secrets: Readonly<Record<'key' | 'password' | 'shown', string>>
   isPlural: (count: string) => boolean
   /** Whether "the 1990s" is written, so a round number before an s is a decade, not seconds. */
   hasDecades: boolean
   /** Abbreviations, said in full. */
-  short: ReadonlyArray<readonly [RegExp, string | ((whole: string, ...rest: any[]) => string)]>
+  short: ReadonlyArray<Rule>
+  /** Words the voice says wrong, as it has to be given them. */
+  respelled?: ReadonlyArray<Rule>
   arrow: string
   and: string
   about: string
@@ -144,7 +156,9 @@ const ENGLISH: Words = {
   scales: { K: ['thousand', 'thousand'], M: ['million', 'million'], B: ['billion', 'billion'], T: ['trillion', 'trillion'] },
   of: '',
   per: 'per',
-  cues: { code: 'Code', table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
+  cues: { code: 'Code', in: 'of', run: ['A command to run', 'Commands to run'], table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
+  signs: { check: 'check', cross: 'cross', warning: 'warning' },
+  keys: ['Command', 'Option', 'Control', 'Shift', 'Return'],
   secrets: { key: 'a key', password: 'a password', shown: 'on screen' },
   isPlural: count => count !== '1',
   hasDecades: true,
@@ -162,6 +176,32 @@ const ENGLISH: Words = {
     [/\bNos\.\s?(?=\d)/g, 'numbers '],
     [/\bSec\.\s?(?=\d)/g, 'section '],
     [/\bArt\.\s?(?=\d)/g, 'article '],
+  ],
+  // Each was wrong in the sounds the voice made of it, American and British: "kyoo-bek-tul", Vite
+  // as "white", "C hash", "post-gurz", "ridiz", "in-um", "aid-m-potent", "la T X", "juppyter".
+  respelled: [
+    [/\bkubectl\b/g, 'cube-control'],
+    [/(?<=\b[Vv])itest\b/g, 'ee-test'],
+    [/(?<=\b[Vv])ite\b/g, 'eet'],
+    [/(?<=\b[CF])#(?!\w)/g, ' sharp'],
+    [/(?<=\b[Pp]ostgres)\b/g, 's'],
+    [/(?<=\b[Rr]ed)is\b/g, 'diss'],
+    [/\b(?=enums?\b)/g, 'e'],
+    [/(?<=\b[Ii]dem)(?=poten(?:t|cy))/g, '-'],
+    [/\bLaTeX\b/g, 'Laytech'],
+    [/\bJupyter\b/g, 'Jupiter'],
+    [/\btsconfig\b/g, 'TS-config'],
+    // "Use the flag", "always use the flag": the verb, which the voice says as in "no use" where
+    // no word before it tells. Not "Use cases", nor "Use of it".
+    [/Us(?<=(?:^|[^\p{L}\p{N}\s])\s*Us)(?=es?\s(?!(?:cases?|of|by|is|was|and|or)\b))/gu, 'Uz'],
+    [/(?<!\b(?:in|of|no|to|can|could|will|would|should|must|may|might|never|then|I|you|we|they|it|he|she|this|that|which)\s|n['’]t\s)\bus(?=es?\s(?:the|an?|it|its|them|this|that|these|those|your|our|my|their)\b)/gi, 'uz'],
+    // "I read the file", "it has been read": the past. What may be the present is left: "I read
+    // files with this tool", "you can read it", "I read the file each time it changes".
+    [
+      /read(?<=(?:(?:^|[^\p{L}\p{N}\s])\s*|\b(?:and|but|so|because|what)\s)I\s(?:(?:also|already|first|just|only|then)\s)?read)(?=\s(?:the|an?|all|both|every|each|it|its|this|that|these|those|through|your|\d+)\b)/giu,
+      (read: string, at: number, text: string) => (/\b(?:if|when|whenever|before|until|always|usually|(?:each|every) time)\b/i.test(text) ? read : 'red'),
+    ],
+    [/(?<=\bbeen\s)read\b(?!-|\s(?:only|access|write)\b)/g, 'red'],
   ],
   arrow: 'to',
   and: 'and',
@@ -205,7 +245,9 @@ const FRENCH: Words = {
   scales: { K: ['mille', 'mille'], M: ['million', 'millions'], B: ['milliard', 'milliards'], T: ['billion', 'billions'] },
   of: 'de',
   per: 'par',
-  cues: { code: 'Code', table: 'Tableau', row: ['ligne', 'lignes'], formula: 'Formule', link: 'lien', image: 'image', done: 'Fait', todo: 'À faire' },
+  cues: { code: 'Code', in: 'de', run: ['Une commande à lancer', 'Commandes à lancer'], table: 'Tableau', row: ['ligne', 'lignes'], formula: 'Formule', link: 'lien', image: 'image', done: 'Fait', todo: 'À faire' },
+  signs: { check: 'coche', cross: 'croix', warning: 'attention' },
+  keys: ['Commande', 'Option', 'Contrôle', 'Majuscule', 'Entrée'],
   secrets: { key: 'une clé', password: 'un mot de passe', shown: "à l'écran" },
   isPlural: count => amountOf(count) >= 2,
   hasDecades: false,
@@ -256,7 +298,9 @@ const SPANISH: Words = {
   scales: { K: ['mil', 'mil'], M: ['millón', 'millones'], B: ['mil millones', 'mil millones'], T: ['billón', 'billones'] },
   of: 'de',
   per: 'por',
-  cues: { code: 'Código', table: 'Tabla', row: ['fila', 'filas'], formula: 'Fórmula', link: 'enlace', image: 'imagen', done: 'Hecho', todo: 'Pendiente' },
+  cues: { code: 'Código', in: 'de', run: ['Un comando para ejecutar', 'Comandos para ejecutar'], table: 'Tabla', row: ['fila', 'filas'], formula: 'Fórmula', link: 'enlace', image: 'imagen', done: 'Hecho', todo: 'Pendiente' },
+  signs: { check: 'check', cross: 'cruz', warning: 'atención' },
+  keys: ['Comando', 'Opción', 'Control', 'Mayúsculas', 'Intro'],
   secrets: { key: 'una clave', password: 'una contraseña', shown: 'visible en pantalla' },
   isPlural: count => count !== '1',
   hasDecades: false,
@@ -304,7 +348,9 @@ const ITALIAN: Words = {
   scales: { K: ['mille', 'mila'], M: ['milione', 'milioni'], B: ['miliardo', 'miliardi'], T: ['bilione', 'bilioni'] },
   of: 'di',
   per: 'al',
-  cues: { code: 'Codice', table: 'Tabella', row: ['riga', 'righe'], formula: 'Formula', link: 'link', image: 'immagine', done: 'Fatto', todo: 'Da fare' },
+  cues: { code: 'Codice', in: 'di', run: ['Un comando da eseguire', 'Comandi da eseguire'], table: 'Tabella', row: ['riga', 'righe'], formula: 'Formula', link: 'link', image: 'immagine', done: 'Fatto', todo: 'Da fare' },
+  signs: { check: 'spunta', cross: 'croce', warning: 'attenzione' },
+  keys: ['Comando', 'Opzione', 'Controllo', 'Maiuscole', 'Invio'],
   secrets: { key: 'una chiave', password: 'una password', shown: 'sullo schermo' },
   isPlural: count => count !== '1',
   hasDecades: false,
@@ -355,7 +401,9 @@ const PORTUGUESE: Words = {
   scales: { K: ['mil', 'mil'], M: ['milhão', 'milhões'], B: ['bilhão', 'bilhões'], T: ['trilhão', 'trilhões'] },
   of: 'de',
   per: 'por',
-  cues: { code: 'Código', table: 'Tabela', row: ['linha', 'linhas'], formula: 'Fórmula', link: 'link', image: 'imagem', done: 'Feito', todo: 'A fazer' },
+  cues: { code: 'Código', in: 'de', run: ['Um comando para executar', 'Comandos para executar'], table: 'Tabela', row: ['linha', 'linhas'], formula: 'Fórmula', link: 'link', image: 'imagem', done: 'Feito', todo: 'A fazer' },
+  signs: { check: 'visto', cross: 'xis', warning: 'atenção' },
+  keys: ['Comando', 'Option', 'Control', 'Shift', 'Enter'],
   secrets: { key: 'uma chave', password: 'uma senha', shown: 'visível na tela' },
   isPlural: count => count !== '1',
   hasDecades: false,
@@ -424,7 +472,9 @@ const GERMAN: Words = {
   scales: { K: ['tausend', 'tausend'], M: ['Million', 'Millionen'], B: ['Milliarde', 'Milliarden'], T: ['Billion', 'Billionen'] },
   of: '',
   per: 'pro',
-  cues: { code: 'Code', table: 'Tabelle', row: ['Zeile', 'Zeilen'], formula: 'Formel', link: 'Link', image: 'Bild', done: 'Erledigt', todo: 'Offen' },
+  cues: { code: 'Code', in: '', run: ['Ein Befehl zum Ausführen', 'Befehle zum Ausführen'], table: 'Tabelle', row: ['Zeile', 'Zeilen'], formula: 'Formel', link: 'Link', image: 'Bild', done: 'Erledigt', todo: 'Offen' },
+  signs: { check: 'Häkchen', cross: 'Kreuz', warning: 'Achtung' },
+  keys: ['Command', 'Option', 'Control', 'Shift', 'Enter'],
   secrets: { key: 'ein Token', password: 'ein Passwort', shown: 'auf dem Bildschirm' },
   isPlural: count => count !== '1',
   hasDecades: false,
@@ -479,7 +529,9 @@ const DUTCH: Words = {
   scales: { K: ['duizend', 'duizend'], M: ['miljoen', 'miljoen'], B: ['miljard', 'miljard'], T: ['biljoen', 'biljoen'] },
   of: '',
   per: 'per',
-  cues: { code: 'Code', table: 'Tabel', row: ['rij', 'rijen'], formula: 'Formule', link: 'link', image: 'afbeelding', done: 'Klaar', todo: 'Te doen' },
+  cues: { code: 'Code', in: '', run: ['Een opdracht om uit te voeren', 'Opdrachten om uit te voeren'], table: 'Tabel', row: ['rij', 'rijen'], formula: 'Formule', link: 'link', image: 'afbeelding', done: 'Klaar', todo: 'Te doen' },
+  signs: { check: 'vinkje', cross: 'kruisje', warning: 'let op' },
+  keys: ['Command', 'Option', 'Control', 'Shift', 'Enter'],
   secrets: { key: 'een sleutel', password: 'een wachtwoord', shown: 'op het scherm' },
   isPlural: count => count !== '1',
   hasDecades: false,
@@ -506,7 +558,7 @@ const DUTCH: Words = {
   }),
 }
 
-const { letterA: _english, ...PLAIN } = ENGLISH
+const { letterA: _english, respelled: _respelled, ...PLAIN } = ENGLISH
 const HINDI: Words = { ...PLAIN, hasDecades: false }
 
 export const WORDS: Record<Spoken, Words> = {

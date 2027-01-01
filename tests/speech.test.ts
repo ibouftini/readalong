@@ -5,6 +5,15 @@ import { markSecrets, say, sayable, sayCode, sayMath } from '../hooks/speech'
 
 const said = (markdown: string) => parse(markdown).sentences.map(s => s.speech)
 
+/** Each spoken word of a text's only sentence, and the shown word it lights. */
+const lit = (markdown: string) => {
+  const { blocks, sentences: [sentence] } = parse(markdown)
+  const block = blocks[sentence!.block]!
+  const text = block.runs.map(run => run.text).join('')
+  const words = wordsOf(block, sentence!)
+  return sentence!.speech.split(' ').map((word, i) => `${word} > ${text.slice(...words[i]!)}`)
+}
+
 test('paths are read as their file name, and file names with "dot"', () => {
   expect(said('Open `hooks/reader.ts` and setup.sh, not `.gitignore`.')).toEqual(['Open reader dot ts and setup dot sh, not dot gitignore.'])
   expect(sayable('Look in ~/.local/share/readalong today.')).toBe('Look in readalong today.')
@@ -25,7 +34,7 @@ test('a file reference says its line', () => {
 })
 
 test('numbers: ranges, dates, units, speed-ups, money, powers of ten', () => {
-  expect(sayable('Use 2-3 minutes, about 10–20 ms.')).toBe('Use 2 to 3 minutes, about 10 to 20 milliseconds.')
+  expect(sayable('Use 2-3 minutes, about 10–20 ms.')).toBe('Uze 2 to 3 minutes, about 10 to 20 milliseconds.')
   expect(sayable('The date is 2026-11-12.')).toBe('The date is November 12, 2026.')
   expect(sayable('It takes 1 s and 830 MB.')).toBe('It takes 1 second and 830 megabytes.')
   expect(sayable('From 0.5x to 2x on a 1920x1080 screen.')).toBe('From 0.5 times to 2 times on a 1920 by 1080 screen.')
@@ -181,7 +190,7 @@ test('an amount keeps its range, its count, and what it is for', () => {
 
 test('the $ of the shell and of awk is neither maths nor money', () => {
   expect(said('Run `$HOME/$USER` and `PATH=$HOME/bin:$PATH`.')).toEqual(['Run $HOME $USER and PATH=$HOME bin:$PATH.'])
-  expect(said("Use `awk '{print $1, $2}'` here.")).toEqual(["Use awk '{print dollar 1, dollar 2}' here."])
+  expect(said("Use `awk '{print $1, $2}'` here.")).toEqual(["Uze awk '{print dollar 1, dollar 2}' here."])
 })
 
 test('a date in figures is said when its order is certain, and left as written when it is not', () => {
@@ -278,10 +287,10 @@ test('a key of a known shape is said as "a key"', () => {
 
 test('a password, and the value after a name that calls it a secret, are not read', () => {
   expect(said('I set `DATABASE_PASSWORD=hunter2-Prod!` in the file.')).toEqual(['I set DATABASE_PASSWORD=a password in the file.'])
-  expect(said('Use `db_password: Winter2026!` and `token = "f3a9c1e7b2d84056"`.')).toEqual(['Use db_password: a password and token = "a key".'])
-  expect(said('Run `deploy --token=abc123secret`, or `deploy --token abc123secret4`.')).toEqual(['Run deploy --token=a key, or deploy --token.'])
+  expect(said('Use `db_password: Winter2026!` and `token = "f3a9c1e7b2d84056"`.')).toEqual(['Uze db_password: a password and token = "a key".'])
+  expect(said('Run `deploy --token=abc123secret`, or `deploy --token abc123secret4`.')).toEqual(['Run deploy dash token=a key, or deploy dash token.'])
   expect(said('It sends `Authorization: Bearer 9f8e7d6c5b4a3f2e`.')).toEqual(['It sends Authorization: Bearer a key.'])
-  expect(said('Connect to `postgres://admin:s3cr3tpw@db/app`.')).toEqual(['Connect to postgres://admin:a password@db app.'])
+  expect(said('Connect to `postgres://admin:s3cr3tpw@db/app`.')).toEqual(['Connect to postgress://admin:a password@db app.'])
 })
 
 test('a secret agrees with its sentence, as a commit does', () => {
@@ -308,9 +317,10 @@ test('what only looks like a secret is read as before', () => {
     'Fill in the password field.',
     'Then token = the next word, with max_tokens: 4096 and tokens: 4096.',
     'Set API_KEY=YOUR_API_KEY, or sk-... or sk-ant-your-key-here.',
-    'Here password: string, secret: k8s-managed, token: base64url and password: SHA-256.',
+    'Here password: string, secret: k8s-managed.',
+    'Here token: base64url and password: SHA-256.',
     'The password is PBKDF2-hashed, and the token is version v2.3.4-beta1.',
-    'It binds postgres://user:password@localhost to it.',
+    'It binds mysql://user:password@localhost to it.',
     'The classes sk-fading-circle-container2 and npm_config_registry_v2.',
     'Call hash(password=raw2) with secret=$SECRET2 and token=tokens2[0].',
     'An image is data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA as text.',
@@ -336,4 +346,81 @@ test('no text makes the search for secrets slow', () => {
   for (const text of [many('a'), many('-'), many('a1'), `token${many(' ')}x`, `password=${many('.')}(`, many('sk-'), many('token: '), many('://a:'), `${PEM('BEGIN')} ${many('a1B2')}`]) markSecrets(text)
   // About 100 ms in all; a rule that looked again from each character would take minutes.
   expect(performance.now() - began).toBeLessThan(5000)
+})
+
+test('✅, ❌ and ⚠️ are said, each by its name, and light where they stand', () => {
+  expect(said('✅ Login, ❌ Signup, ⚠️ Billing')).toEqual(['Check: Login, cross: Signup, warning: Billing'])
+  expect(said('- ✅ It builds.\n- ✗ It ships.\n- All tests pass ✅')).toEqual(['Check: It builds.', 'Cross: It ships.', 'All tests pass, check'])
+  // Several in a row are one, and a warning that says so is not said twice.
+  expect(said('⚠️ Warning: it is slow. ❌❌ It fails.')).toEqual(['Warning: it is slow.', 'Cross: It fails.'])
+  expect(said('Done 🎉 and ready 🚀.')).toEqual(['Done and ready.'])
+  expect(said('It prints `✅ ok` here.')).toEqual(['It prints ok here.'])
+  expect(lit('✅ Login, ❌ Signup')).toEqual(['Check: > ✅', 'Login, > Login', 'cross: > ❌', 'Signup > Signup'])
+  expect(lit('All tests pass ✅')).toEqual(['All > All', 'tests > tests', 'pass, > pass', 'check > ✅'])
+})
+
+test('✅, ❌ and ⚠️ are said in the language of their sentence', () => {
+  const signs = '✅ a, ❌ b, ⚠️ c'
+  expect(sayable(signs, 'fr')).toBe('Coche: a, croix: b, attention: c')
+  expect(sayable(signs, 'es')).toBe('Check: a, cruz: b, atención: c')
+  expect(sayable(signs, 'it')).toBe('Spunta: a, croce: b, attenzione: c')
+  expect(sayable(signs, 'pt')).toBe('Visto: a, xis: b, atenção: c')
+  expect(sayable(signs, 'de')).toBe('Häkchen: a, Kreuz: b, Achtung: c')
+  expect(sayable(signs, 'nl')).toBe('Vinkje: a, kruisje: b, let op: c')
+  expect(sayable(signs, 'hi')).toBe('Check: a, cross: b, warning: c')
+})
+
+test('a name said by letters is spelled where it stands alone, and left where the voice says it right', () => {
+  expect(said('## CI')).toEqual(['C-I'])
+  expect(said('CI: passed. CLI, QA and AWS.')).toEqual(['C-I: passed.', 'C-L-I, Q-A and A-W-S.'])
+  expect(said('- FAQs\n- IDEs')).toEqual(["F-eh-Q's", "I-D-E's"])
+  expect(said('The CI passed on the branch (CLI).')).toEqual(['The CI passed on the branch, C-L-I.'])
+  // Words in capitals are words.
+  for (const word of ['JSON', 'CORS', 'README', 'NOT', 'RAM', 'TODO', 'CASCADE']) expect(said(word)).toEqual([word])
+  expect(said('Mon QA : terminé hier')).toEqual(['Mon Q-A: terminé hier'])
+  expect(lit('CI: passed, FAQs')).toEqual(['C-I: > CI', 'passed, > passed', "F-eh-Q's > FAQs"])
+})
+
+test('names the voice says wrong are given to it as they sound', () => {
+  expect(said('Run kubectl, then Vite and Vitest.')).toEqual(['Run cube-control, then Veet and Vee-test.'])
+  expect(said('Port it from C# to Postgres, with an enum.')).toEqual(['Port it from C sharp to Postgress, with an eenum.'])
+  expect(said('Ouvre le fichier et lance Postgres.')).toEqual(['Ouvre le fichier et lance Postgres.'])
+  expect(lit('From C# to Vite')).toEqual(['From > From', 'C > C', 'sharp > C', 'to > to', 'Veet > Vite'])
+  expect(lit('Open vite.config.ts now')).toEqual(['Open > Open', ...['veet', 'dot', 'config', 'dot', 'ts'].map(word => `${word} > vite.config.ts`), 'now > now'])
+})
+
+test('"I read the file" is said in the past, and what may be the present is left', () => {
+  expect(said('I read the file, and I also read all the tests.')).toEqual(['I red the file, and I also red all the tests.'])
+  expect(said('It has been read.')).toEqual(['It has been red.'])
+  for (const text of ['I read files with this tool.', 'You can read it.', 'Read the file.', 'I read the file each time it changes.', 'When it fails, I read the log.', 'It has been read-only.']) {
+    expect(said(text)).toEqual([text])
+  }
+})
+
+test('"use" is said as the verb where it begins a sentence or has an object, and left as the noun', () => {
+  expect(said('Use the flag. Uses less memory. The server uses a key.')).toEqual(['Uze the flag.', 'Uzes less memory.', 'The server uzes a key.'])
+  for (const text of ['Use cases are listed.', 'The use of it is rare.', 'It is in use.', 'You can use the flag.']) expect(said(text)).toEqual([text])
+  expect(lit('Use the flag')).toEqual(['Uze > Use', 'the > the', 'flag > flag'])
+})
+
+test('the keys of a Mac are said by name, and light the shortcut they are in', () => {
+  expect(said('Press ⌘V, or ⌃⌥P, or ⇧ + ⌘ + K.')).toEqual(['Press Command V, or Control Option P, or Shift Command K.'])
+  expect(said('Press `⌘K`, then `↩`.')).toEqual(['Press Command K, then Return.'])
+  expect(said('Appuie sur ⌘V, puis lance la commande suivante.')).toEqual(['Appuie sur Commande V, puis lance la commande suivante.'])
+  // ↩ is a key where one is pressed, and the way back from a footnote elsewhere.
+  expect(said('Press ↩ to send. It is in the note ↩.')).toEqual(['Press Return to send.', 'It is in the note.'])
+  expect(lit('Press ⌃⌥P now')).toEqual(['Press > Press', 'Control > ⌃⌥P', 'Option > ⌃⌥P', 'P > ⌃⌥P', 'now > now'])
+  expect(lit('Press ↩ to send')).toEqual(['Press > Press', 'Return > ↩', 'to > to', 'send > send'])
+})
+
+test('in code, the dashes of an option and the slash of a command are said', () => {
+  expect(said('Run `npm test --verbose`, or `git commit -m`.')).toEqual(['Run npm test dash verbose, or git commit dash m.'])
+  expect(said('Type `/readalong` first.')).toEqual(['Type slash readalong first.'])
+  // Not in a path, a negative number, a range or a name, nor outside code.
+  expect(said('See `/usr/bin`, `src/app.ts`, `-5`, `1-3` and `read-along`.')).toEqual(['See bin, app dot ts, -5, 1 to 3 and read-along.'])
+  expect(said('It is late -- very late.')).toEqual(['It is late -- very late.'])
+  expect(said('Lance la commande `npm test --verbose` dans le terminal.')).toEqual(['Lance la commande npm test dash verbose dans le terminal.'])
+  expect(said('Lance la commande `cat --number src/app.ts` dans le terminal.')).toEqual(['Lance la commande cat dash number app point ts dans le terminal.'])
+  expect(lit('Run `test --verbose` now')).toEqual(['Run > Run', 'test > test', 'dash > verbose', 'verbose > verbose', 'now > now'])
+  expect(lit('Type `/readalong` first')).toEqual(['Type > Type', 'slash > readalong', 'readalong > readalong', 'first > first'])
 })

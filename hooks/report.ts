@@ -94,13 +94,16 @@ async function systemOf($: $, p: Place): Promise<string> {
   return `${known}${(await $.env.get('WSL_DISTRO_NAME')) === undefined ? '' : ', WSL'}`
 }
 
-/** A look at the voice, as asked for: is it here, of this version, answering, and can it be heard. */
+/** A look at the voice, as asked for: is it here, of this version, answering, can it be heard, and does this computer make speech as fast as it is said. */
 async function voiceOf($: $, p: Place, wanted: string): Promise<string> {
-  const { state } = await voiceStatus($)
+  const status = await voiceStatus($)
+  const { state } = status
+  const pace = status.state === 'running' ? status.pace : undefined
   const isHere = await $.fs.exists(p.python)
   if (!isHere) return `not installed${state === 'other' ? ', another program has its port' : ''}`
   const installed = await versionIn($, p, p.home, 'ready.json')
-  const hasModel = await $.fs.exists(join(p.sep, p.home, 'kokoro-v1.0.onnx'))
+  // The one that times words alone stays once it works, the other where it cannot be used.
+  const hasModel = (await $.fs.exists(join(p.sep, p.home, 'kokoro-v1.0.timed.onnx'))) || (await $.fs.exists(join(p.sep, p.home, 'kokoro-v1.0.onnx')))
   const { exitCode: heard } = await $.process.run([p.python, '-I', join(p.sep, p.home, 'server', 'serve.py'), 'sound'], { timeoutMs: 20_000 }).catch(() => ({ exitCode: -1 }))
   return [
     `installed ${installed}`,
@@ -108,5 +111,6 @@ async function voiceOf($: $, p: Place, wanted: string): Promise<string> {
     state === 'running' ? 'answers' : state === 'other' ? 'another program has its port' : 'does not answer',
     `model ${hasModel ? 'yes' : 'no'}`,
     `sound ${heard === 0 ? 'yes' : heard === 1 ? 'no' : 'unknown'}`,
+    ...(pace === undefined ? [] : [pace === null ? 'speed not measured yet' : `makes speech ${Number(pace.toFixed(1))} times as fast as it is said`]),
   ].join(', ')
 }

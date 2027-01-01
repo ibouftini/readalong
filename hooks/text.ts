@@ -3,14 +3,14 @@
 // Each sentence keeps where it lies (its block, and its offsets in that block's plain text), so
 // the sentence being read can be highlighted where it stands. Code blocks, tables, rules and
 // display maths are kept as blocks to draw but have no sentences, so they are never read; the
-// sentence before one says what is left out, "code, 3 lines", unless the settings say not to.
+// sentence before one says what is left out, "3 lines of Python", unless the settings say not to.
 // Each sentence also keeps the language it is read in, told in language.ts; what it says is
 // made easy to say in that language in speech.ts, its equations and code names in English.
 
 import { clausesIn, isSpoken, labelIn, labelledIn, languageOf, LONE_GREEK, QUOTED, spokenIn, UNREAD } from './language'
 import type { Spoken } from './language'
-import { hold, isFileLike, markSecrets, nameGreek, say, sayable, sayCode, twinsOf } from './speech'
-import type { Twins } from './speech'
+import { codeIn, hold, isFileLike, KEY_SIGNS, markSecrets, nameGreek, say, sayable, sayCode, sayOptions, twinsOf } from './speech'
+import type { CodeIn, Twins } from './speech'
 import { MONTH_AFTER_DAY, WORDS } from './words'
 
 export { sayable }
@@ -39,8 +39,8 @@ export type Block = {
   isHeading: boolean
   isQuote: boolean
   runs: Run[]
-  /** What a silent block holds, and how many lines or rows of it; undefined for a rule, which is only a line. */
-  skipped?: { what: 'code' | 'table' | 'formula'; count: number }
+  /** What a silent block holds, how many lines or rows of it, and what its code is, where its first line tells; undefined for a rule, which is only a line. */
+  skipped?: { what: 'code' | 'table' | 'formula'; count: number; code?: CodeIn | undefined }
 }
 
 /** One unit of reading: a sentence, or a clause of a long one. */
@@ -51,6 +51,8 @@ export type Sentence = {
   end: number
   /** What is sent to the speech server. */
   speech: string
+  /** The same as the reply shows it, for a person to read: what is sent may be spelled for the voice alone, "Uze". */
+  shown: string
   /** The language it is read in, which picks the voice and how the words are pronounced. */
   language: Spoken
   /** The words of `speech` said in English in a sentence of another language: [from, to) pairs among them. */
@@ -61,8 +63,12 @@ export type Reading = { lines: string[]; blocks: Block[]; sentences: Sentence[] 
 
 /** Above this many characters a sentence is cut at a clause, so its audio comes sooner. */
 const LONGEST = 160
+/** The same for a reply's first sentence, which is waited for in silence. */
+const LONGEST_FIRST = 80
+/** Fewest characters in each of its two pieces: two seconds of speech or so, the time it takes to make the next one. */
+const FEWEST_FIRST = 30
 
-const FENCE = /^\s*(`{3,}|~{3,})/
+const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#-]*)/
 const MATH = /^\s*\$\$/
 const HEADING = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/
 const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/
@@ -108,7 +114,7 @@ export function parse(markdown: string, voice: 'readalong' | 'own' = 'readalong'
       else opening.push(block)
       return
     }
-    const [first, ...rest] = sentencesOf(onOneLine(block), index, twins, saysSkips, voice === 'own' ? undefined : told)
+    const [first, ...rest] = sentencesOf(onOneLine(block), index, sentences.length === 0, twins, saysSkips, voice === 'own' ? undefined : told)
     if (first === undefined) return
     const cues = [...opening.splice(0).map(b => cueOf(b, first.language)), markerCue(block.marker, first.language)]
     sentences.push(saysSkips ? ledBy(first, cues) : first, ...rest)
@@ -125,14 +131,17 @@ function onOneLine(block: Block): Block {
   return { ...block, runs: block.runs.map(run => ({ ...run, text: run.text.replace(/\n/g, ' ') })) }
 }
 
-/** What is said for a block that is drawn and not read: "Code, 3 lines."; nothing for a rule. */
+/** What is said for a block that is drawn and not read: "3 lines of Python.", "A command to run.", "Code, 3 lines."; nothing for a rule. */
 function cueOf(block: Block, language: Spoken): string {
   if (block.skipped === undefined) return ''
-  const { what, count } = block.skipped
+  const { what, count, code } = block.skipped
   const w = WORDS[language]
   if (what === 'formula' || count === 0) return `${w.cues[what]}.`
   const [one, several] = what === 'code' ? [w.line, w.lines] : w.cues.row
-  return `${w.cues[what]}, ${count} ${w.isPlural(String(count)) ? several : one}.`
+  const counted = `${count} ${w.isPlural(String(count)) ? several : one}`
+  if (code !== undefined && 'name' in code) return `${[counted, w.cues.in, code.name].filter(word => word !== '').join(' ')}.`
+  if (code?.commands === 'one') return `${w.cues.run[0]}.`
+  return `${code === undefined ? w.cues[what] : w.cues.run[1]}, ${counted}.`
 }
 
 /** What is said for a list item's marker: its number, and whether its box is ticked; nothing for a bullet. */
@@ -210,7 +219,7 @@ function parseLines(lines: readonly string[], offset: number, isQuote: boolean, 
   let i = 0
   while (i < lines.length) {
     const line = lines[i] ?? ''
-    const fence = FENCE.exec(line)?.[1]
+    const [, fence, mark = ''] = FENCE.exec(line) ?? []
     const heading = HEADING.exec(line)
     const item = ITEM.exec(line)
     if (line.trim() === '') {
@@ -218,7 +227,7 @@ function parseLines(lines: readonly string[], offset: number, isQuote: boolean, 
     } else if (fence !== undefined) {
       const close = new RegExp(`^\\s*${fence.startsWith('`') ? '`' : '~'}{${fence.length},}\\s*$`)
       const j = seek(lines, i + 1, l => close.test(l))
-      block('silent', i, j + 1, '', { skipped: { what: 'code', count: j - i - 1 } })
+      block('silent', i, j + 1, '', { skipped: { what: 'code', count: j - i - 1, code: codeIn(mark, lines.slice(i + 1, j)) } })
       i = j + 1
     } else if (MATH.test(line)) {
       // `$$ x $$` on one line, or a `$$` line, the formula, and a closing `$$`.
@@ -394,6 +403,34 @@ function splitLong(text: string, [start, end]: [number, number]): Array<[number,
   return parts.flatMap(part => splitLong(text, part))
 }
 
+/** What a pause would break: an aside in brackets, a quotation, a formula. */
+const UNBROKEN = /\([^()]*\)|\[[^[\]]*\]|\$[^$]+\$/g
+/** Where a sentence pauses: after a comma, a semicolon, a colon or a dash. Not in "November 12, 2026", nor in a range. */
+const PAUSE = /(?<!\.)[,;:](?=\s(?!\d))|[—–](?=\s)|—/g
+
+/**
+ * [start, end), the first sentence of a reply, in two where it is long: cut at the pause nearest
+ * its middle, so that the voice has the second piece ready when the first one ends. Whole where no
+ * pause leaves two pieces long enough, and not cut within code, brackets, quotation marks, maths,
+ * nor within `kept`. What is not read, an address or an image, does not count.
+ */
+function inTwo(block: Block, text: string, start: number, end: number, kept: ReadonlyArray<[number, number]>): Array<[number, number]> {
+  const length = (from: number, to: number) => readOf(block.runs, from, to).reduce((sum, [run, part]) => sum + (run.isSilent ? 0 : part.length), 0)
+  const whole = length(start, end)
+  if (whole <= LONGEST_FIRST) return [[start, end]]
+  const blank = (part: string) => '_'.repeat(part.length)
+  const open = block.runs.map(run => (run.style.isCode || run.isSilent ? blank(run.text) : run.text)).join('').slice(start, end).replace(UNBROKEN, blank).replace(QUOTED, blank)
+  const cuts = [...open.matchAll(PAUSE)]
+    .map(m => start + (m.index ?? 0) + m[0].length)
+    .filter(at => length(start, at) >= FEWEST_FIRST && length(at, end) >= FEWEST_FIRST && !kept.some(([from, to]) => at > from && at < to))
+  const fromMiddle = (at: number) => Math.abs(length(start, at) - whole / 2)
+  const best = cuts.sort((a, b) => fromMiddle(a) - fromMiddle(b))[0]
+  const pieces: Array<[number, number]> = []
+  pushTrimmed(text, start, best ?? end, pieces)
+  pushTrimmed(text, best ?? end, end, pieces)
+  return pieces
+}
+
 /** Characters that stand for English held aside (speech.ts): a reply's own are left out. */
 const PRIVATE = /[\ue000-\uf8ff]/g
 
@@ -558,8 +595,10 @@ function partsOf(block: Block, text: string, start: number, end: number, proseOf
  * Letters of a script no voice reads are left out of what is said, and a sentence that is mostly
  * such letters is not read. In a sentence of another language than English, code and English set
  * apart are said in English, held aside from the sentence's rules, unless a path or a file's name.
+ *
+ * The reply's first sentence, in a block that `isOpening`, may be two units of one language (`inTwo`).
  */
-function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boolean, told?: Told): Sentence[] {
+function sentencesOf(block: Block, index: number, isOpening: boolean, twins: Twins, saysSkips: boolean, told?: Told): Sentence[] {
   const text = block.runs.map(r => r.text).join('')
   // What is said is taken from the runs with their secrets marked; one may lie across two.
   const marked = markSecrets(text)
@@ -586,7 +625,15 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
       .map(([run, part]) => (run.style.isCode ? ' ' : part))
       .join('')
       .replace(UNREAD, ' ')
-  return splitSentences(text).flatMap(([start, end]): Sentence[] => {
+  let isFirst = isOpening
+  /** What is read for itself, in one piece or, where it is the reply's first, in two. */
+  const inPieces = (from: number, to: number, kept: ReadonlyArray<[number, number]> = []): Array<[number, number]> => {
+    if (!isFirst || !isRead(from, to)) return [[from, to]]
+    isFirst = false
+    return inTwo(block, text, from, to, kept)
+  }
+  const ranges = splitSentences(text)
+  return (told === undefined ? ranges.flatMap(([start, end]) => inPieces(start, end)) : ranges).flatMap(([start, end]): Sentence[] => {
     if (!isRead(start, end)) return []
     if (told === undefined) {
       const said = cued(start, end, isSaid =>
@@ -599,7 +646,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
           twins,
         ),
       )
-      return said === undefined ? [] : [{ block: index, start, end, speech: said.speech, language: 'en', english: [] }]
+      return said === undefined ? [] : [{ block: index, start, end, speech: said.speech, shown: text.slice(start, end), language: 'en', english: [] }]
     }
     const prose = readOf(block.runs, start, end).map(([run, part]) => (run.style.isCode ? ' ' : part)).join('').replace(LONE_GREEK, ' ')
     const unread = (prose.match(UNREAD) ?? []).length
@@ -612,7 +659,8 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
       if (last !== undefined && last[2] === language) last[1] = to
       else units.push([from, to, language])
     }
-    return units.flatMap(([from, to, language]): Sentence[] => {
+    const pieces = units.flatMap(([from, to, language]) => inPieces(from, to, heldEnglish).map(([a, b]): Part => [a, b, language]))
+    return pieces.flatMap(([from, to, language]): Sentence[] => {
       const said = cued(from, to, isSaid => {
         const held: string[] = []
         const read = (a: number, b: number) =>
@@ -622,7 +670,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
               const read = legible(part)
               if (!run.style.isCode) return read
               if (language === 'en') return sayCode(read)
-              return isFileLike(read) ? read : hold(held, sayable(sayCode(read), 'en', twins))
+              return isFileLike(read) ? sayOptions(read, hold(held, 'dash')) : hold(held, sayable(sayCode(read), 'en', twins))
             })
             .join('')
         // English set apart, in a unit of another language: held aside, said by English rules.
@@ -639,7 +687,7 @@ function sentencesOf(block: Block, index: number, twins: Twins, saysSkips: boole
           .join('')
         return say(whole, language, held, twins)
       })
-      return said === undefined ? [] : [{ block: index, start: from, end: to, speech: said.speech, language, english: said.english }]
+      return said === undefined ? [] : [{ block: index, start: from, end: to, speech: said.speech, shown: text.slice(from, to), language, english: said.english }]
     })
   })
 }
@@ -674,6 +722,13 @@ export function wordsOf(block: Block, sentence: Sentence): Array<[number, number
   const text = block.runs.map(r => r.text).join('')
   const plainShown = shown.map(([from, to]) => plainWord(text.slice(from, to)))
   const plainSaid = said.map(plainWord)
+  /** Whether a spoken word names a mark the shown word `j` begins with: the "dash" of "--verbose", the "Command" of "⌘V". */
+  const isHeadOf = (word: string, j: number) => {
+    const from = shown[j]?.[0] ?? 0
+    if (word === 'dash') return text.charAt(from - 1) === '-'
+    if (word === 'slash') return text.charAt(from - 1) === '/'
+    return KEY_SIGNS.includes(text.charAt(from)) && [WORDS[sentence.language], WORDS.en].some(w => w.keys.includes(word))
+  }
 
   // The pairing that matches the most: a weighted longest common subsequence.
   const n = said.length
@@ -699,10 +754,14 @@ export function wordsOf(block: Block, sentence: Sentence): Array<[number, number
     const [i0, j0] = bounds[k]!
     const [i1, j1] = bounds[k + 1]!
     if (i1 < n) lit[i1] = j1
-    const gap = i1 - i0 - 1
+    let head = i1
+    while (j1 < m && head - 1 > i0 && isHeadOf(said[head - 1]!, j1)) lit[(head -= 1)] = j1
+    const gap = head - i0 - 1
     const between = j1 - j0 - 1
+    // "veet dot config dot ts" for "vite.config.ts": what comes before "config" is that name's too.
+    const isBegun = i1 < n && plainShown[j1]!.indexOf(plainSaid[i1]!) > 0
     for (let g = 0; g < gap; g += 1) {
-      lit[i0 + 1 + g] = between > 0 ? j0 + 1 + Math.floor((g * between) / gap) : j0 >= 0 ? j0 : Math.min(j1, m - 1)
+      lit[i0 + 1 + g] = between > 0 ? j0 + 1 + Math.floor((g * between) / gap) : j0 >= 0 && !isBegun ? j0 : Math.min(j1, m - 1)
     }
   }
   return lit.map(j => shown[j]!)
@@ -719,8 +778,8 @@ function shownWords(block: Block, start: number, end: number): Array<[number, nu
   }
   const words: Array<[number, number]> = []
   for (const m of text.slice(start, end).matchAll(/\S+/gu)) {
-    // "(see" lights "see", "carefully." lights "carefully".
-    const core = /[\p{L}\p{N}](?:.*[\p{L}\p{N}])?/u.exec(m[0])
+    // "(see" lights "see", "carefully." lights "carefully"; "⌘V" is lit whole, as its sign is said.
+    const core = /[\p{L}\p{N}⌘⌥⌃⇧](?:.*[\p{L}\p{N}⌘⌥⌃⇧↩])?/u.exec(m[0])
     const from = start + (m.index ?? 0) + (core?.index ?? 0)
     const to = from + (core?.[0] ?? m[0]).length
     if (!silent.some(([a, b]) => from >= a && to <= b)) words.push([from, to])

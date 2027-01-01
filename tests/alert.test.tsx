@@ -1,9 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { MockClock, TestBody } from 'claude-code/testing'
 
+import { questionIn } from '../hooks/alert'
+
 // Each act waits for the work it started to settle, so a test takes seconds.
 const SLOW = { timeoutMs: 30_000 }
-const ON = { ...SLOW, options: { alert: true } }
+const ON = { ...SLOW, options: { alertMode: 'on' } }
 /** How long after a prompt opens it is called out, and before the one other call. */
 const SETTLE = 500
 const AGAIN = 5 * 60_000
@@ -56,6 +58,7 @@ function voice(on: On, clock: MockClock, given: { sessions?: number; isInstalled
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('prompt.submit', ($, e) => ({ text: e.text }))
   on('classic.StopFailure', () => ({}))
+  on('classic.SessionStart', () => ({}))
   on('ui.log', () => ({ value: undefined }))
   on('ui.close', () => ({ value: undefined }))
   on('classic.PermissionRequest', ($, e) => (JSON.stringify(e.tool_input).includes('echo settled') ? { decision: { behavior: 'allow' as const } } : {}))
@@ -275,18 +278,21 @@ test('a paused reading stays paused where it was', ON, async ($, on) => {
   await ui.unmount()
 })
 
-test('while another session is read it waits for the voice, and never talks over it', ON, async ($, on) => {
-  const clock = mock.clock(on)
-  const v = voice(on, clock)
-  v.heard = 'another-session'
-  await prompt($)
-  await clock.advance(SETTLE + 60_000)
-  expect(v.log()).toEqual([])
-  expect(v.heard).toBe('another-session')
-  v.heard = null
-  await clock.advance(7000)
-  expect(v.log()).toEqual(['Claude is waiting for your OK to run git.'])
-})
+for (const [chimeSound, rung] of [['auto', ['rise']], ['ripple', ['ripple']], ['off', []]] as const) {
+  test(`while another session is read, the chime on ${chimeSound}, ${rung.length === 0 ? 'nothing' : rung[0]} rings over it at once, and it is said once the voice is free, never over it`, { ...SLOW, options: { alertMode: 'on', chimeSound } }, async ($, on) => {
+    const clock = mock.clock(on)
+    const v = voice(on, clock)
+    v.heard = 'another-session'
+    await prompt($)
+    await clock.advance(SETTLE)
+    expect(v.log()).toEqual([...rung])
+    await clock.advance(60_000)
+    expect([v.log(), v.heard]).toEqual([[...rung], 'another-session'])
+    v.heard = null
+    await clock.advance(7000)
+    expect(v.log()).toEqual([...rung, 'Claude is waiting for your OK to run git.'])
+  })
+}
 
 test('someone who presses play while it is said is there: the reading takes over, and it is not said again at once', ON, async ($, on) => {
   const clock = mock.clock(on)
@@ -325,7 +331,7 @@ test('a microphone that starts while it is said stops it, and it is said again a
   expect(v.log()[1]).toBe('Claude is waiting for your OK to run git.')
 })
 
-test('with the microphone ignored, it is said all the same', { ...SLOW, options: { alert: true, micPause: false } }, async ($, on) => {
+test('with the microphone ignored, it is said all the same', { ...SLOW, options: { alertMode: 'on', micPause: false } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   v.isMicOn = true
@@ -380,7 +386,7 @@ test('while a microphone records the chime waits, and rings once it is over if t
   expect(v.log()).toEqual(['ripple'])
 })
 
-test('with auto-read on and the alert off, a prompt makes no sound', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+test('with auto-read on and the alert off, a prompt makes no sound', { ...SLOW, options: { autoRead: true, alertMode: 'off' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await prompt($)
@@ -487,7 +493,7 @@ test('with several sessions open, it says in which project', ON, async ($, on) =
   const v = voice(on, clock, { sessions: 3 })
   await prompt($)
   await clock.advance(SETTLE + 2000)
-  expect(v.log()).toEqual(['In Read along, Claude is waiting for your OK to run git.'])
+  expect(v.log()).toEqual(['In session Read along, Claude is waiting for your OK to run git.'])
 })
 
 test('a project whose name cannot be said is left out', ON, async ($, on) => {
@@ -577,7 +583,12 @@ async function stops($: Engine, kind: Parameters<Engine['classic']['StopFailure'
   if (isLate) await failure()
   await $.session.state({ status: 'idle' })
 }
-const answers = ($: Engine) => $.turn.complete({ answer: 'It is done.', reason: 'answer', durationMs: 1000, isAborted: false, turnId: 't' })
+/** Claude answers, and the session rests. */
+async function answers($: Engine, answer = 'It is done.') {
+  await $.turn.complete({ answer, reason: 'answer', durationMs: 1000, isAborted: false, turnId: 't' })
+  await $.session.state({ status: 'idle' })
+}
+const send = ($: Engine, text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
 const CUT = ["Claude's answer was cut off.", 'Write continue to get the rest.']
 
 const STOPS: ReadonlyArray<readonly [string, Parameters<typeof stops>[1], Ended, string[]]> = [
@@ -609,7 +620,7 @@ test('a stop with the alert alone is said, in which session where several are op
   // Claude Code opens its own menu for a limit, and the session then waits on it.
   await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
   await clock.advance(SETTLE + 60_000)
-  expect(v.log()).toEqual(['In Read along, Claude has reached a limit.'])
+  expect(v.log()).toEqual(['In session Read along, Claude has reached a limit.'])
 })
 
 for (const [chimeSound, heard] of [['ripple', ['down']], ['off', []], ['auto', []]] as const) {
@@ -640,7 +651,7 @@ test('stops that follow each other are told once, until Claude answers or a long
   expect(await toldAfter({})).toEqual(['ripple', 'down'])
 })
 
-test('a stop of the person\'s own, or of a helper agent, is not told', { ...SLOW, options: { autoRead: true, alert: true } }, async ($, on) => {
+test('a stop of the person\'s own, or of a helper agent, is not told', { ...SLOW, options: { autoRead: true, alertMode: 'on' } }, async ($, on) => {
   const clock = mock.clock(on)
   const v = voice(on, clock)
   await $.turn.complete({ answer: '', reason: 'aborted', durationMs: 90_000, isAborted: true, turnId: 't' })
@@ -685,4 +696,200 @@ test('the line Claude Code writes of an error is no reply: no button, and never 
   await clock.advance(7000)
   expect(v.log()).toEqual(['One is read.', 'Two is read.', 'Three is read.'])
   for (const ui of [first, ...lines, panel]) await ui.unmount()
+})
+
+// An answer that auto-read could not read ------------------------------------------------------
+
+const AUTO = { ...SLOW, options: { autoRead: true } }
+const HEARD = 'This answer is ready, and not read: another session is being read aloud'
+const MIC = 'This answer is ready, and not read: a program is using your microphone'
+const MIC_KEPT = 'Not read: a program keeps using your microphone. To hear answers all the same, turn off "Pause for the microphone" in readalong\'s settings'
+const HOUR = 60 * 60_000
+
+test('an answer that ends while another session is read is told of once the voice is free, by its session, and once', AUTO, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock, { sessions: 2 })
+  v.heard = 'another-session'
+  await answers($)
+  await clock.advance(60_000)
+  expect([v.log(), v.toasts, v.heard]).toEqual([['rise'], [HEARD], 'another-session'])
+  v.heard = null
+  await clock.advance(7000)
+  expect(v.log()).toEqual(['rise', 'In session Read along, the answer is ready.'])
+  await clock.advance(2 * AGAIN)
+  expect([v.log().length, v.heard, v.toasts]).toEqual([2, null, [HEARD]])
+})
+
+test('one that ends while a microphone records says so on screen at once, makes no sound, and is told of after', AUTO, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  v.isMicOn = true
+  await answers($)
+  await clock.advance(20_000)
+  expect([v.log(), v.toasts]).toEqual([[], [MIC]])
+  v.isMicOn = false
+  await clock.advance(6000)
+  // The microphone again, before the end: it is told of once more.
+  v.micStarts()
+  await clock.advance(20_000)
+  v.isMicOn = false
+  await clock.advance(7000)
+  expect(v.log()).toEqual(['The answer is ready. [mic]', 'The answer is ready.'])
+})
+
+/** What makes an answer that waits to be told of no longer wait, each with what is heard for it. */
+const DROPS: ReadonlyArray<readonly [string, ($: Engine, clock: MockClock) => Promise<unknown>, string[]]> = [
+  ['a message is sent', $ => send($, 'Go on'), []],
+  ['the conversation is cleared', $ => $.classic.SessionStart({ source: 'clear' }), []],
+  ['the session ends', $ => $.session.end({ reason: 'other', sessionId: 's', resume: { id: 's' } }), []],
+  ['an hour has passed', (_, clock) => clock.advance(HOUR), []],
+  ['a newer answer has come, with nothing to read', $ => answers($, '```\nls\n```'), ['rise']],
+  ['it is played', async ($, clock) => {
+    const ui = await $.ui.mount({ ...REPLY, props: { text: 'It is done.', isFirstOfReply: true } })
+    await ui.press({ key: 'read' })
+    await clock.advance(3000)
+    await ui.unmount()
+  }, ['It is done.']],
+  ['stop is pressed, on another reply', async ($, clock) => {
+    const ui = await $.ui.mount(REPLY)
+    await ui.press({ key: 'read' })
+    await clock.advance(500)
+    await ui.press({ key: 'stop' })
+    await ui.unmount()
+  }, ['One is read. [stopped]']],
+]
+for (const [what, drop, heard] of DROPS) {
+  test(`an answer not read is not told of once ${what}`, AUTO, async ($, on) => {
+    const clock = mock.clock(on)
+    const v = voice(on, clock)
+    v.isMicOn = true
+    await answers($)
+    await clock.advance(10_000)
+    await drop($, clock)
+    v.isMicOn = false
+    v.heard = null
+    await clock.advance(60_000)
+    expect(v.log().filter(name => name !== 'rise' || heard.includes(name))).toEqual(heard)
+  })
+}
+
+test('a message sent while the answer is told of cuts it off', AUTO, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  v.heard = 'another-session'
+  await answers($)
+  await clock.advance(1000)
+  v.heard = null
+  await clock.advance(5000)
+  await send($, 'Go on')
+  await $.session.state(BUSY)
+  await clock.advance(0)
+  expect([v.log(), v.heard]).toEqual([['rise', 'The answer is ready. [stopped]'], null])
+})
+
+test('only the newest answer is told of; a turn with no words after it leaves it be, and a prompt takes its place', { ...SLOW, options: { autoRead: true } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  const waits = async (...then: Array<() => Promise<unknown>>) => {
+    const before = v.log().length
+    v.heard = 'another-session'
+    await answers($)
+    await clock.advance(1000)
+    for (const act of then) await act()
+    await clock.advance(20_000)
+    v.heard = null
+    await clock.advance(20_000)
+    return v.log().slice(before).filter(name => name !== 'rise')
+  }
+  expect(await waits(() => answers($, 'It is tested.'))).toEqual(['The answer is ready.'])
+  expect(await waits(() => $.session.state(BUSY), () => answers($, 'No response requested.'))).toEqual(['The answer is ready.'])
+  expect(await waits(() => $.session.state(BUSY), () => prompt($))).toEqual(['Claude is waiting for your OK to run git.'])
+})
+
+test('a microphone still in use at a second answer in a row is taken for a program that always listens, which is said once', AUTO, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  const turn = async (isDictated: boolean) => {
+    await send($, 'Go on')
+    if (isDictated) v.isMicOn = false
+    await $.turn.start({ text: 'Go on', turnId: 't' })
+    await clock.advance(1000)
+    v.isMicOn = true
+    await answers($)
+    await clock.advance(1000)
+  }
+  // Used to dictate each message, it was free in between: that says nothing of a program.
+  for (const isDictated of [true, true, true]) await turn(isDictated)
+  expect(v.toasts).toEqual([MIC, MIC, MIC])
+  for (const isDictated of [false, false]) await turn(isDictated)
+  expect(v.toasts.slice(3)).toEqual([MIC_KEPT, MIC])
+  expect(v.log()).toEqual([])
+})
+
+// A question an answer ends with ----------------------------------------------------------------
+
+const DONE = 'The three old files are not used any more.'
+test('with the alert on and auto-read off, a question an answer ends with is asked aloud in the chime\'s place, once', { ...SLOW, options: { alertMode: 'on', chimeSound: 'ripple' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock, { sessions: 2 })
+  await answers($, `${DONE} Shall I delete them?`)
+  await clock.advance(SETTLE + 4000)
+  expect(v.log()).toEqual(['In session Read along, Claude asks:', 'Shall I delete them?'])
+  await clock.advance(2 * AGAIN)
+  expect([v.log().length, v.heard]).toEqual([2, null])
+  await answers($, `${DONE} Does that help?`)
+  await clock.advance(5000)
+  expect(v.log().slice(2)).toEqual(['ripple'])
+  // Answered at once, it is not asked.
+  await answers($, `${DONE} Shall I delete them?`)
+  await send($, 'Yes')
+  await $.session.state(BUSY)
+  await clock.advance(60_000)
+  expect(v.log().length).toBe(3)
+  // Over another session's reading it rings, as a prompt does.
+  v.heard = 'another-session'
+  await answers($, `${DONE} Shall I delete them?`)
+  await clock.advance(SETTLE)
+  expect(v.log().slice(3)).toEqual(['ripple'])
+})
+
+test('a question an answer ends with has the chime alone where the alert is off, and neither where the answer is being read', { ...SLOW, options: { chimeSound: 'ripple' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const v = voice(on, clock)
+  const text = `${DONE} Shall I delete them?`
+  await answers($, text)
+  await clock.advance(5000)
+  expect(v.log()).toEqual(['ripple'])
+  const ui = await $.ui.mount({ ...REPLY, props: { text, isFirstOfReply: true } })
+  for (const key of ['settings', 'advanced:toggle', 'alert:On', 'read']) await ui.press({ key })
+  await answers($, text)
+  await clock.advance(8000)
+  expect(v.log().slice(1)).toEqual([DONE, 'Shall I delete them?'])
+  await ui.unmount()
+})
+
+test('a question asks for a decision only where it plainly does', () => {
+  const asked = [
+    'Shall I delete it?', 'Should I commit this?', 'Should we keep the old name?', 'Do you want me to push the branch?', 'Would you like me to update the tests too?',
+    'Want me to fix that as well?', 'Which one do you prefer?', 'Which of these should I use?', 'Which database should I use?', 'OK to run the migration?', 'Is it okay if I drop the table?',
+    'Is that OK?', 'May I go ahead?', 'Can I remove the flag?', 'Do you want to keep the cache?', 'Would you prefer tabs or spaces?', 'How should I name the file?', 'How would you like to proceed?',
+    'Proceed with the deletion?', 'Are you happy with this plan?', 'Before I go on, should I back up the folder?', 'One question: shall I delete it?', 'I can fix it now, or should I wait?',
+    '**Should I delete `old.ts`?**', 'Should I use the word "draft" in the title?', 'Should I rename config.ts or\nkeep it?',
+  ]
+  const passed = [
+    'Anything else?', 'Is there anything else I can help you with?', 'Would you like me to help with anything else?', 'Let me know if I should delete it.', 'Does that help?', 'Does this make sense?',
+    'What would you like me to do next?', 'What should I do next?', 'Would you like me to explain any of this further?', 'Want me to walk you through it?', 'Any questions?', 'Why does it fail?',
+    'How can I help?', 'What do you think?', 'Did it work?', 'Do you know why I should care?', 'Shall I delete it? Tell me tomorrow.', 'Shall I delete it',
+    'The dialog asks "Shall I delete it?"', 'The dialog asks: “Shall I delete it?”', 'The prompt is `Shall I delete it?`', "The label reads 'Shall I delete it?'",
+    `Should I ${'really '.repeat(20)}delete it?`, 'Should I use sk-ant-api03-abcdef0123456789 here?',
+    '- Should I delete it?', '2. Should I delete it?', '> Should I delete it?', '## Should I delete it?', '| Should I delete it? |', '    Should I delete it?',
+  ]
+  for (const question of asked) expect([question, questionIn(`${DONE}\n\nThe build passes now. ${question}`)]).toEqual([question, question.replace('\n', ' ')])
+  for (const text of passed) expect([text, questionIn(`${DONE}\n\n${text}`)]).toEqual([text, undefined])
+  // In a block of code, closed or not, with a blank line before it or after the last word.
+  for (const code of ['```sh\necho hi\n\nShall I delete it?\n```', '```sh\necho hi\n\nShall I delete it?', 'Shall I run this?\n```sh\nls\n```'])
+    expect([code, questionIn(`${DONE}\n\n${code}`)]).toEqual([code, undefined])
+  // The question after a block of code is Claude's own. In another language it is not looked for.
+  expect(questionIn('Run this:\n\n```sh\nls\n```\n\nShall I delete it?')).toBe('Shall I delete it?')
+  expect(questionIn('Les trois anciens fichiers ne sont plus utilisés dans le projet. OK to delete?')).toBeUndefined()
 })

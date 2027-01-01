@@ -50,6 +50,9 @@ MODEL_URL = 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model
 MODEL_SHA256 = '7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5'
 MODEL_BYTES = 325_532_387
 MODEL_MB = MODEL_BYTES // 1_000_000
+# The file the voice loads: the model, then the few bytes that have it tell when each word starts
+# (serve.py's with_durations). It is the only one kept; up to 0.4.0, MODEL_FILE was kept beside it.
+TIMED_FILE = 'kokoro-v1.0.timed.onnx'
 
 # What the install holds of this plugin's, as (the plugin's file, the install's).
 CODE = [
@@ -579,16 +582,63 @@ def fetch_with_curl(url: str, part: Path) -> bool:
     return subprocess.run([curl, '-fL', '--retry', '3', '-C', '-', '-o', str(part), url], check=False).returncode == 0
 
 
+def has_model(home: Path) -> bool:
+    return any((home / name).exists() for name in (TIMED_FILE, MODEL_FILE))
+
+
+def holds_model(path: Path) -> bool:
+    """Whether `path` is the voice model, whatever follows it in the file."""
+    digest, left = hashlib.sha256(), MODEL_BYTES
+    try:
+        with open(path, 'rb') as src:
+            while chunk := src.read(min(left, 1 << 20)):
+                digest.update(chunk)
+                left -= len(chunk)
+    except OSError:
+        return False
+    return digest.hexdigest() == MODEL_SHA256
+
+
+def keep_timed(path: Path, home: Path) -> None:
+    """
+    Makes `path`, which holds the model, the file the voice loads. What tells the words' times is
+    added to that very file, not to a copy: the model's room on the disk is never needed twice.
+    """
+    sys.path.insert(0, str(ROOT / 'server'))  # Python does not look here when run with -I
+    from serve import with_durations
+
+    added = with_durations()
+    timed = home / TIMED_FILE
+    try:
+        with open(path, 'rb') as src:
+            src.seek(MODEL_BYTES)
+            is_whole = src.read() == added
+        if not is_whole:
+            with open(path, 'r+b') as dst:
+                dst.seek(MODEL_BYTES)
+                dst.truncate()
+                dst.write(added)
+                dst.flush()
+                os.fsync(dst.fileno())  # whole on the disk before it takes its name
+        if path != timed:
+            os.replace(path, timed)
+    except OSError as err:
+        raise Stop(f'the voice model could not be saved ({err.strerror})') from err
+
+
 def get_model(home: Path, out: Out) -> None:
-    model = home / MODEL_FILE
-    if model.exists() and sha256(model) == MODEL_SHA256:
-        return out.ok('already here, checksum matches')
-    former = former_home() / MODEL_FILE
-    if former.resolve() != model.resolve() and former.is_file() and sha256(former) == MODEL_SHA256:
-        shutil.move(former, model)
-        return out.ok('taken from the earlier install, checksum matches')
-    url = os.environ.get('READALONG_MODEL_URL') or MODEL_URL
     part = home / f'{MODEL_FILE}.part'
+    if holds_model(home / TIMED_FILE):
+        keep_timed(home / TIMED_FILE, home)
+        return out.ok('already here, checksum matches')
+    for held, where in ((home / MODEL_FILE, 'already here'), (former_home() / MODEL_FILE, 'taken from the earlier install')):
+        if holds_model(held):
+            # Under the download's name while it is changed: cut short, the next install goes on from it.
+            part.unlink(missing_ok=True)
+            shutil.move(held, part)
+            keep_timed(part, home)
+            return out.ok(f'{where}, checksum matches')
+    url = os.environ.get('READALONG_MODEL_URL') or MODEL_URL
     out.note(f'Downloading Kokoro-82M from github.com/thewh1teagle/kokoro-onnx (about {MODEL_MB} MB, once)')
     why = ''
     failures = wrong = 0
@@ -607,8 +657,8 @@ def get_model(home: Path, out: Out) -> None:
                 failures = 1 if came > had else failures + 1
                 time.sleep(2 * failures)
                 continue
-        if part.exists() and sha256(part) == MODEL_SHA256:
-            os.replace(part, model)
+        if holds_model(part):
+            keep_timed(part, home)
             return out.ok('downloaded, checksum matches')
         # Not the file expected: what is there is dropped, so the next try starts clean. Counted on
         # its own, as a try that brings a whole wrong file must not count as progress.
@@ -817,21 +867,21 @@ def install(args: argparse.Namespace, out: Out) -> None:
         out.ok('Python and packages, as pinned in uv.lock')
 
         if args.no_model:
-            has_model = (home / MODEL_FILE).exists()
+            with_model = has_model(home)
         else:
             out.step('model', 'Getting the voice model')
             get_model(home, out)
-            has_model = True
+            with_model = True
 
         stamp = packages_stamp(home, [dst for _, dst in PACKAGES])
-        (home / 'ready.json').write_text(json.dumps({'version': service_version(), 'packages': stamp, 'model': has_model}))
+        (home / 'ready.json').write_text(json.dumps({'version': service_version(), 'packages': stamp, 'model': with_model}))
         if former is not None:
             shutil.rmtree(former, ignore_errors=True)
     finally:
         lock.release()
 
     out.step('test', 'Starting the voice and testing it')
-    test_voice(home, args.port, has_model, with_sentence(args), out)
+    test_voice(home, args.port, with_model, with_sentence(args), out)
     if not out.is_json:
         # From a terminal nothing is left running; the plugin, which reads at once, keeps it.
         stop_unused(home, args.port)
@@ -881,8 +931,7 @@ def update(args: argparse.Namespace) -> str:
         if uv is not None:
             sync_packages(home, uv)
         stamp = packages_stamp(home, [dst for _, dst in PACKAGES])
-        has_model = (home / MODEL_FILE).exists()
-        (home / 'ready.json').write_text(json.dumps({'version': service_version(), 'packages': stamp, 'model': has_model}))
+        (home / 'ready.json').write_text(json.dumps({'version': service_version(), 'packages': stamp, 'model': has_model(home)}))
     finally:
         lock.release()
     return 'updated'

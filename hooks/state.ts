@@ -136,8 +136,8 @@ export type Settings = {
   autoRead: boolean
   /** Whether auto-read also reads what Claude writes in the middle of its work, between tool calls. */
   readUpdates: boolean
-  /** Whether a permission prompt or a question that opens is said aloud (alert.ts). */
-  alert: boolean
+  /** Whether a permission prompt or a question that opens is said aloud (alert.ts); `auto` where none was chosen in `/config`: picks.ts says what it then is. */
+  alert: boolean | 'auto'
   /** `auto`, or the default up to 0.3.1, where none was chosen in `/config`: picks.ts says what it then is. */
   chime: Chime | 'auto'
   /** Whether the chime was on in `/config` up to 0.2.3, when it was one sound, on or off (`formerChime` in picks.ts). */
@@ -190,7 +190,9 @@ export function settingsFrom(options: PluginOptions): Settings {
     player: pick('player', PLAYERS, 'auto'),
     autoRead: bool('autoRead', false),
     readUpdates: bool('readUpdates', false),
-    alert: bool('alert', false),
+    // `alert`, on or off up to 0.4.0, went under a new name as its default changed: Claude Code puts the
+    // default in place of a value kept of another type. On was chosen; off was the default, and tells nothing.
+    alert: { auto: bool('alert', false) || ('auto' as const), on: true, off: false }[pick('alertMode', ['auto', 'on', 'off'], 'auto')],
     chime: pick('chimeSound', ['auto', ...CHIMES], 'auto'),
     wasChimeOn: bool('chime', true),
     micPause: bool('micPause', true),

@@ -7,7 +7,7 @@
 #
 # What it does is in server\install.py. Nothing runs in the background afterwards: the plugin
 # starts the voice when a Claude Code session starts (a few seconds), and the voice stops a minute
-# after the last session closes, or after 30 minutes with nothing read.
+# after the last session closes, or after 10 minutes with nothing read.
 
 $rest = @($args | Where-Object { $_ -ne '--voice-only' })
 if ($args -notcontains '--voice-only') { $rest = @('--plugin') + $rest }
