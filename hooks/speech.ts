@@ -76,16 +76,34 @@ const GREEK = [
 /** LaTeX commands read as words; the Greek letters are added below. */
 const TEX_WORDS: Record<string, string> = {
   le: 'is at most', leq: 'is at most', ge: 'is at least', geq: 'is at least', ne: 'is not equal to',
-  neq: 'is not equal to', approx: 'is approximately', sim: 'is distributed as', equiv: 'is equivalent to',
-  in: 'in', notin: 'not in', subset: 'a subset of', subseteq: 'a subset of', to: 'to', rightarrow: 'to',
-  mapsto: 'maps to', infty: 'infinity', pm: 'plus or minus', cdot: 'times', times: 'times', div: 'divided by',
+  neq: 'is not equal to', approx: 'is approximately', simeq: 'is approximately', sim: 'is distributed as', equiv: 'is equivalent to',
+  cong: 'is congruent to', propto: 'is proportional to', ll: 'is much less than', gg: 'is much greater than',
+  triangleq: 'is defined as', coloneqq: 'is defined as', perp: 'perpendicular to', parallel: 'parallel to',
+  in: 'in', notin: 'not in', ni: 'contains', subset: 'subset of', subseteq: 'subset of', supset: 'superset of', supseteq: 'superset of',
+  cup: 'union', cap: 'intersected with', setminus: 'minus', emptyset: 'the empty set', varnothing: 'the empty set', mid: 'given', nmid: 'does not divide',
+  to: 'to', rightarrow: 'to', longrightarrow: 'to', hookrightarrow: 'to', leftarrow: 'is set to', mapsto: 'maps to',
+  Rightarrow: 'implies', Longrightarrow: 'implies', implies: 'implies', iff: 'if and only if', Leftrightarrow: 'if and only if', Longleftrightarrow: 'if and only if',
+  forall: 'for all', exists: 'there exists', nexists: 'there is no', land: 'and', wedge: 'and', lor: 'or', vee: 'or', neg: 'not', lnot: 'not',
+  infty: 'infinity', pm: 'plus or minus', mp: 'minus or plus', cdot: 'times', times: 'times', div: 'divided by', circ: 'of',
+  oplus: 'o plus', otimes: 'o times', odot: 'o dot', star: 'star', ast: 'star', dagger: 'dagger', prime: 'prime', angle: 'angle',
   log: 'log', ln: 'natural log', exp: 'exp', sin: 'sine', cos: 'cosine', tan: 'tangent', max: 'max',
-  min: 'min', arg: 'arg', lim: 'the limit of', partial: 'partial', nabla: 'the gradient of',
-  ldots: 'and so on', cdots: 'and so on', dots: 'and so on', forall: 'for all', exists: 'there exists',
-  cup: 'union', cap: 'intersected with', emptyset: 'the empty set', mid: 'given',
+  min: 'min', arg: 'arg', lim: 'the limit of', pmod: 'mod', bmod: 'mod', Pr: 'the probability', partial: 'partial', nabla: 'the gradient of',
+  napprox: 'is not approximately', nequiv: 'is not equivalent to', lesssim: 'is at most about', gtrsim: 'is at least about',
+  nsubset: 'not subset of', nsubseteq: 'not subset of', subsetneq: 'strict subset of', supsetneq: 'strict superset of', vdash: 'proves', models: 'models',
+  ldots: 'and so on', cdots: 'and so on', dots: 'and so on', ell: 'l', hbar: 'h bar', langle: '', rangle: '',
 }
 for (const letter of GREEK) TEX_WORDS[letter] = letter.replace(/^var/, '')
 for (const letter of GREEK) TEX_WORDS[letter[0]!.toUpperCase() + letter.slice(1)] = `capital ${letter}`
+
+/** Signs by the command that is written for them, so that one table names both. */
+const MATHS_SIGNS: Record<string, string> = {
+  '≤': 'le', '≥': 'ge', '≠': 'ne', '≈': 'approx', '≃': 'simeq', '≅': 'cong', '≡': 'equiv', '∼': 'sim', '∝': 'propto', '≪': 'll', '≫': 'gg', '≜': 'triangleq', '≔': 'coloneqq', '≉': 'napprox', '≢': 'nequiv', '≲': 'lesssim', '≳': 'gtrsim',
+  '∈': 'in', '∉': 'notin', '∋': 'ni', '⊂': 'subset', '⊆': 'subseteq', '⊃': 'supset', '⊇': 'supseteq', '∪': 'cup', '∩': 'cap', '∖': 'setminus', '∅': 'emptyset', '∣': 'mid', '⊄': 'nsubseteq', '⊊': 'subsetneq', '⊋': 'supsetneq',
+  '→': 'to', '←': 'leftarrow', '↦': 'mapsto', '⇒': 'implies', '⟹': 'implies', '⇔': 'iff', '⟺': 'iff', '⊢': 'vdash', '⊨': 'models', '∀': 'forall', '∃': 'exists', '∄': 'nexists', '∧': 'wedge', '∨': 'vee', '¬': 'neg',
+  '∞': 'infty', '±': 'pm', '∓': 'mp', '·': 'cdot', '⋅': 'cdot', '×': 'times', '÷': 'div', '∘': 'circ', '⊕': 'oplus', '⊗': 'otimes', '⊙': 'odot', '′': 'prime', 'ħ': 'hbar', 'ℏ': 'hbar',
+  '∑': 'sum', '∏': 'prod', '∫': 'int', '∬': 'iint', '∮': 'oint', '∂': 'partial', '∇': 'nabla', 'Δ': 'delta', '⊥': 'perp', '⟂': 'perp', '∥': 'parallel', '∠': 'angle',
+  '⌊': 'lfloor', '⌋': 'rfloor', '⌈': 'lceil', '⌉': 'rceil', '‖': 'Vert', '⟨': 'langle', '⟩': 'rangle',
+}
 
 const GREEK_NAMES: Record<string, string> = {
   α: 'alpha', β: 'beta', γ: 'gamma', δ: 'delta', ε: 'epsilon', ϵ: 'epsilon', ζ: 'zeta', η: 'eta', θ: 'theta', ϑ: 'theta',
@@ -99,7 +117,8 @@ const GREEK_NAMES: Record<string, string> = {
  * capitals, which are other quantities than their small letters.
  */
 export function nameGreek(text: string): string {
-  return text.replace(LONE_GREEK, (letter: string, at: number, whole: string) => {
+  // "∆", the sign of an increment, is written for the letter.
+  return text.replace(/∆/g, 'Δ').replace(LONE_GREEK, (letter: string, at: number, whole: string) => {
     // "20 μs": the prefix micro, which has a sign of its own.
     if (letter === 'μ' && /^[smgLlAVWF](?![\p{L}\p{N}])/u.test(whole.slice(at + 1)) && /[\d\s]$/.test(whole.slice(0, at))) return 'µ'
     const name = GREEK_NAMES[letter.toLowerCase()]
@@ -172,13 +191,49 @@ export function withoutMaths(text: string): string {
 
 /** What braces hold, with braces in it or not: "{a_{1}}". */
 const GROUP = String.raw`\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}`
-const FRACTION = new RegExp(String.raw`\\[dt]?frac${GROUP}${GROUP}`, 'g')
-const ROOT = new RegExp(String.raw`\\sqrt${GROUP}`, 'g')
+/** Accents, as a letter is said to have them: "x hat". */
+const ACCENTS: Record<string, string> = {
+  hat: 'hat', widehat: 'hat', bar: 'bar', overline: 'bar', tilde: 'tilde', widetilde: 'tilde', vec: 'vector', overrightarrow: 'vector', dot: 'dot', ddot: 'double dot', check: 'check',
+}
+const ACCENT = new RegExp(String.raw`\\(${Object.keys(ACCENTS).join('|')})${GROUP}`, 'g')
+/** Commands for how a text is drawn, which is not said: "\mathbf{x}". */
+const DRAWN = String.raw`\\(?:text(?:bf|it|rm|sf|tt|normal)?|math(?:rm|bf|it|sf|tt|cal|bb|scr|frak)|boldsymbol|bm|mbox|boxed|underline|(?:under|over)brace|operatorname\*?)`
+const WRAPPER = new RegExp(DRAWN + GROUP, 'g')
+/** A command that takes braces, without them: "\frac12", "\hat x", "\mathbf x". */
+const BARE = new RegExp(String.raw`(\\[cdt]?(?:frac|binom)(?:${GROUP})?|\\(?:sqrt(?:\[\w+\])?|${Object.keys(ACCENTS).join('|')})(?![A-Za-z])|${DRAWN}(?![A-Za-z]))\s*(\\[A-Za-z]+|[A-Za-z\d])`, 'g')
+const FRACTION = new RegExp(String.raw`\\[cdt]?(frac|binom)${GROUP}${GROUP}`, 'g')
+const ROOT = new RegExp(String.raw`\\sqrt(?:\[(\w+)\])?${GROUP}`, 'g')
 const SCRIPT = new RegExp(String.raw`[\^_](?:${GROUP}|(\\[A-Za-z]+|\w))`, 'g')
+/** What is taken over a range or a set, and its two ends or the one: "\sum_{i=1}^n", "\max_x". */
+const BIG: Record<string, string> = {
+  sum: 'sum', prod: 'product', int: 'integral', iint: 'double integral', oint: 'contour integral', bigcup: 'union', bigcap: 'intersection',
+  lim: 'limit', max: 'max', min: 'min', sup: 'sup', inf: 'inf', argmax: 'arg max', argmin: 'arg min',
+}
+const LIMITS = new RegExp(String.raw`\\(${Object.keys(BIG).join('|')})\s*_(?:${GROUP}|(\\[A-Za-z]+|\w))(?:\s*\^(?:${GROUP}|(\\[A-Za-z]+|\w)))?`, 'g')
 
+/** Letters that are each an index, "ij", "ikx", which the voice would say as one word; not "in" nor "min". */
+const INDICES = /(?<![A-Za-z\\])(?:(?!in\b|[klmv]in\b|[mn]il\b)[i-n]{2,3}|i[kn]?[tx-z])(?![A-Za-z])/g
 /** A power or an index, and those in it: "e^{x_{1}}" as "e to the x 1". */
 const sayScript = (found: string, group?: string, one?: string): string =>
-  ` ${found.startsWith('^') ? 'to the ' : ''}${one ?? group?.replace(SCRIPT, sayScript)} `
+  ` ${found.startsWith('^') ? 'to the ' : ''}${one ?? group?.replace(SCRIPT, sayScript).replace(INDICES, letters => [...letters].join(' '))} `
+
+/** Raised and lowered signs, as "x²", "10⁻⁶" and "xᵢ" have them. No letter a word is cut short with, "1ᵉʳ", "5ᵗʰ". */
+const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹ⁿⁱˣʸᵏᵗ'
+const LOWERED = '₀-₎ₐ-ₜᵢ-ᵪⱼ'
+/** Accents that stand on a letter, and the commands for them. */
+const ACCENT_MARKS: Record<string, string> = { '\u0302': 'hat', '\u0303': 'tilde', '\u0304': 'bar', '\u0305': 'bar', '\u0307': 'dot', '\u20d7': 'vec' }
+/** A Greek letter by its name, which `nameGreek` sets apart from what follows. */
+const GREEK_LETTER = String.raw`(?:${GREEK.join('|')}) ?`
+const FUNCTION = 'log|ln|exp|sin|cos|tan'
+const ACCENTED_LETTER = String.raw`(?:(?:[A-Za-z]|${GREEK_LETTER})[${Object.keys(ACCENT_MARKS).join('')}]|[ŷȳẏẋẑ])`
+const ANY_ACCENTED = new RegExp(ACCENTED_LETTER, 'g')
+const HAS_ACCENT = new RegExp(ACCENTED_LETTER)
+/** What a power or an index is written as: "x²", "10⁻⁶", "x^{n+1}". */
+const POWER = String.raw`(?:[⁺⁻]?[${RAISED}]{1,9}(?:[⁺⁻][${RAISED}]{1,9}){0,3}(?![${RAISED}])|ᵀ|\^(?:\{[^{},]{1,30}\}|\([^(),]{1,30}\)|[-−]?(?:\d+(?:\.\d+)?|[A-Za-z](?![A-Za-z\d])|(?:${GREEK.join('|')})(?![a-z]))))`
+/** An exponent of more than one sign, without its braces. */
+const WHOLE = new RegExp(String.raw`\^([-+]?(?:\d+(?:\.\d+)?|(?:${GREEK.join('|')})(?![A-Za-z]))|[-+][A-Za-z])`, 'g')
+const SCRIPTS = new RegExp(`([⁺⁻⁼⁽⁾${RAISED}]+)|[${LOWERED}]+`, 'g')
+const SIGN = new RegExp(`([${Object.keys(MATHS_SIGNS).join('')}])(?=([A-Za-z])?)`, 'g')
 
 /**
  * Inline maths, `$...$`, as a lecturer would say it: simple formulas well, others plainly. In
@@ -186,51 +241,78 @@ const sayScript = (found: string, group?: string, one?: string): string =>
  */
 export function sayMath(tex: string): string {
   let text = tex
-    // A row's end, and braces that are drawn; then a sign that Markdown, which is not read here, would free of its backslash.
+    // Signs as the commands and the scripts they stand for, so that each is said in one place.
+    .replace(ANY_ACCENTED, found => {
+      const letter = found.normalize('NFD')
+      return `\\${ACCENT_MARKS[letter.slice(-1)]}{${letter.slice(0, -1).trim()}}`
+    })
+    .replace(/ᵀ/g, '^\\top ')
+    // "L²", so written, is the space, as the voice says it.
+    .replace(/(?<![A-Za-z])([CHLS])([¹²³])(?![⁰¹²³⁴-ⁿ])/g, (_, space: string, power: string) => `${space} ${power.normalize('NFKC')}`)
+    .replace(SCRIPTS, (signs: string, raised?: string) => `${raised === undefined ? '_' : '^'}{${signs.normalize('NFKC')}}`)
+    .replace(SIGN, (_, sign: string, letter?: string) => `\\${MATHS_SIGNS[sign]}${letter === undefined ? '' : ' '}`)
+    .replace(/−/g, '-')
+    // "10^12" and "x^-1" are meant whole, though LaTeX would raise their first sign alone.
+    .replace(WHOLE, '^{$1}')
+    .replace(/\^\(([^()|]*)\)/g, '^{$1}')
+    // A matrix by its cells. Then a row's end, braces that are drawn, and a sign that Markdown, which is not read here, would free of its backslash.
+    .replace(/\\begin\{\w*matrix\}([^]*?)\\end\{\w*matrix\}/g, (_, cells: string) => ` the matrix ${cells.trim().replace(/\s*(?:&|\\\\)\s*/g, ', ')} `)
+    .replace(/\\(?:begin|end)\{[^{}]*\}|(?<!&)&(?!&)/g, ' ')
+    .replace(/\\[lrV]?[vV]ert(?![A-Za-z])/g, bars => (bars.endsWith('Vert') ? '\\|' : '|'))
     .replace(/\\[\\{}]/g, ' ')
-    .replace(/\\(?=[*_#+\-.~<>()[\]])/g, '')
-    .replace(/²/g, '^2')
-    .replace(/³/g, '^3')
-    .replace(/\\(?:left|right|displaystyle|[,;:! ]|quad|qquad)/g, ' ')
-  // Text-like wrappers keep their content: \mathrm{x}, \mathbf{x}, \text{x}, \operatorname{x}.
-  text = text.replace(/\\(?:text|mathrm|mathbf|mathcal|mathbb|mathit|mathsf|boldsymbol|operatorname)\{([^{}]*)\}/g, ' $1 ')
+    .replace(/\\arg\s*\\(max|min)(?![A-Za-z])/g, '\\arg$1')
+    .replace(/\\(?=[*_#+\-.~<>()[\]%$])/g, '')
+    .replace(/\\(?:(?:left|right|middle|[bB]igg?[lrm]?)(?![A-Za-z])\.?|(?:displaystyle|textstyle|limits|nolimits|quad|qquad)(?![A-Za-z])|[,;:! ])/g, ' ')
   // Until none is left, so a fraction in a root or a root in a fraction is read whole.
   for (let before = ''; before !== text; ) {
     before = text
     text = text
-      .replace(FRACTION, ' $1 over $2 ')
-      .replace(ROOT, ' the square root of $1 ')
+      .replace(WRAPPER, ' $1 ')
+      .replace(BARE, '$1{$3}')
+      .replace(ACCENT, (_, accent: string, letter: string) => ` ${letter} ${ACCENTS[accent]} `)
+      .replace(FRACTION, (_, name: string, top: string, under: string) => ` ${top} ${name === 'frac' ? 'over' : 'choose'} ${under} `)
+      .replace(ROOT, (_, nth: string | undefined, inside: string) => ` the ${nth === undefined || nth === '2' ? 'square' : nth === '3' ? 'cube' : `${nth}${/\d/.test(nth) ? '' : "'"}th`} root of ${inside} `)
   }
   text = text
     // What bars hold: a norm, an absolute value. A bar alone is "given", as in P(A|B), and so
     // are two with a bracket opened or closed between them: P(A|B) = P(B|A).
-    .replace(/\\\|([^|]+)\\\||\|\|([^|]+)\|\|/g, (_, tex?: string, bars?: string) => ` the norm of ${tex ?? bars} `)
+    .replace(/(?:\\\|([^|]+)\\\||\|\|([^|]+)\|\|)(?:_(?:\{([^{}]*)\}|(\w)))?/g, (_, tex?: string, bars?: string, group?: string, one?: string) => ` the ${group ?? one ?? ''} norm ${/^\s*\\cdot\s*$/.test(tex ?? bars ?? '') ? '' : `of ${tex ?? bars}`} `)
     .replace(/\|((?:[^|()[\]{}]|\([^|()]*\)|\[[^|[\]]*\]|\{[^|{}]*\})+)\|/g, ' the absolute value of $1 ')
-    .replace(/\|+/g, ' given ')
+    .replace(/\\?\|+/g, ' given ')
+    .replace(/\\l(floor|ceil)(?![A-Za-z])([^]*?)\\r\1(?![A-Za-z])/g, (_, name: string, inside: string) => ` the ${name === 'ceil' ? 'ceiling' : name} of ${inside} `)
     // A power of what brackets hold: without them, "a minus b squared" squares b alone.
-    .replace(/\)\s*\^(?:\{2\}|2)(?![\w{])/g, '), all squared ')
-    .replace(/\)\s*\^(?:\{3\}|3)(?![\w{])/g, '), all cubed ')
+    .replace(/\)\s*\^(?:\{2\}|2(?![\w{]))/g, '), all squared ')
+    .replace(/\)\s*\^(?:\{3\}|3(?![\w{]))/g, '), all cubed ')
     .replace(/\)\s*\^(?:\{([^{}]*)\}|(\\[A-Za-z]+|\w))/g, (_, group?: string, one?: string) => `), all to the ${group ?? one} `)
-    // "2(x + 1)" is a product, "f_1(x)" a function's value.
+    // "2(x + 1)" is a product, and so is "n(n - 1)", "f_1(x)" a function's value.
     .replace(/(?<![\w.])(\d+(?:\.\d+)?)\s*\(/g, '$1 times (')
+    .replace(/(?<![A-Za-z\\_])([A-Za-z])\s*\((?=[^()]*(?<![A-Za-z\\_])\1(?![A-Za-z]))|\)\s*(?=\([\w\\-])/g, (_, name?: string) => (name === undefined ? ') times ' : `${name} times (`))
+    .replace(LIMITS, (_, op: string, group?: string, one?: string, topGroup?: string, top?: string) => {
+      const [from, to] = [group ?? one, topGroup ?? top]
+      return ` the ${BIG[op]} ${to !== undefined ? `from ${from} to ${to}` : `${op === 'lim' ? 'as' : 'over'} ${from!.replace(INDICES, letters => [...letters].join(' '))}`} of `
+    })
     .replace(/(_(?:\{[^{}]*\}|\\[A-Za-z]+|\w))\s*\(([^()]*)\)/g, '$1 of $2 ')
-    .replace(/\\(sum|prod|int)_\{?([^{}^]*?)\}?\^\{?([^{}\s]*)\}?/g, (_, op: string, from: string, to: string) => ` the ${bigName(op)} from ${from} to ${to} of `)
     // "\b" would not see the end of "\sum" before an index: "_" is a letter to it.
-    .replace(/\\(sum|prod|int)(?![A-Za-z])/g, (_, op: string) => ` the ${bigName(op)} of `)
-    .replace(/\^(?:\{2\}|2)(?![\w{])/g, ' squared ')
-    .replace(/\^(?:\{3\}|3)(?![\w{])/g, ' cubed ')
+    .replace(/\\(sum|prod|i?int|oint)(?![A-Za-z])/g, (_, op: string) => ` the ${BIG[op]} of `)
+    .replace(/\\nabla\s*\\(cdot|times)(?![A-Za-z])/g, (_, by: string) => ` the ${by === 'cdot' ? 'divergence' : 'curl'} of `)
+    .replace(/\\nabla\s*\^(?:\{2\}|2)/g, ' the Laplacian of ')
+    .replace(/(?<=(?<![A-Za-z])[A-Za-z]|\\[A-Za-z]+|[\d)}])('{1,2})(?!['\x60\x22]|\s*[A-Za-z]{2})/g, (_, primes: string) => (primes === "'" ? ' prime ' : ' double prime '))
+    .replace(/(?<=[\w)}])!(?![=!])/g, ' factorial ')
+    .replace(/\^(?:\{2\}|2(?![\w{]))/g, ' squared ')
+    .replace(/\^(?:\{3\}|3(?![\w{]))/g, ' cubed ')
     .replace(/\^\{?\\top\}?/g, ' transpose ')
     .replace(/\^\{?\*\}?/g, ' star ')
-    .replace(/\^\{?\\circ(?![A-Za-z])\}?/g, ' degrees ')
+    .replace(/[\^_](?:\{([-+])\}|([-+])(?![\w\\{+-]))/g, ' $1$2 ')
+    .replace(/[\^_]\{?\\(circ|prime|perp|parallel|dagger)(?![A-Za-z])\}?/g, (_, name: string) => ` ${name === 'circ' ? 'degrees' : name} `)
+    .replace(/(?<![A-Za-z])([CL])\s*\^\{?(?=\\infty)/g, '$1 {')
     .replace(SCRIPT, sayScript)
     .replace(/\\([A-Za-z]+)/g, (_, name: string) => ` ${TEX_WORDS[name] ?? name} `)
+    // "dy" is "d y": together the voice says "die".
+    .replace(/(?<![A-Za-z])d([A-Zq-z])(?![A-Za-z])/g, 'd $1')
     .replace(/(?<![A-Za-z])([A-Za-z]+)\s*\(([^()]*)\)/g, (_, word: string, inside: string) => `${word} ${BEFORE_BRACKET.test(word) ? '' : 'of '}${inside} `)
-    .replace(/<=|≤/g, ' is at most ')
-    .replace(/>=|≥/g, ' is at least ')
-    .replace(/!=|≠/g, ' is not equal to ')
-    .replace(/≈/g, ' is approximately ')
-    .replace(/×/g, ' times ')
-    .replace(/÷/g, ' divided by ')
+    .replace(/<=/g, ' is at most ')
+    .replace(/>=/g, ' is at least ')
+    .replace(/!=/g, ' is not equal to ')
     .replace(/=/g, ' equals ')
     .replace(/</g, ' is less than ')
     .replace(/>/g, ' is greater than ')
@@ -246,14 +328,10 @@ export function sayMath(tex: string): string {
 }
 
 /** Words of `sayMath`'s own that a bracket may follow; any other word before one is a function: "f of x", "log of n". */
-const BEFORE_BRACKET = /^(?:over|times|of|given|to|from|the|all|squared|cubed|transpose|in|most|least|approximately|as|by|minus|union|with|exists|on)$/
+const BEFORE_BRACKET = /^(?:over|times|of|given|to|from|the|all|squared|cubed|transpose|in|most|least|approximately|as|by|minus|plus|union|with|exists|on|than|implies|if|and|or|not|contains|choose|no|mod|factorial)$/
 
 /** The powers written in text, "n^2" and "n^3". */
 const sayPowers = (text: string) => text.replace(/\^2\b/g, ' squared').replace(/\^3\b/g, ' cubed')
-
-function bigName(op: string): string {
-  return op === 'sum' ? 'sum' : op === 'prod' ? 'product' : 'integral'
-}
 
 /** A name of more than three spoken parts, or too long to hold in mind: "session-export-final-v3". */
 function isLong(name: string): boolean {
@@ -606,7 +684,7 @@ function isMaths(terms: string): boolean {
 }
 
 /** A unit by its sign, which may come before "/kg" or "/request": mg, kJ, mmol, KiB, ns. Not with µ, which the voice says with its slash. */
-const UNIT_SIGN = /^(?:[kmnpcd]?(?:g|mol|J|L|l|W|Wh|m|s|cal|eV|U)|[KkMGTP]?i?(?:B|bit|b)|I?U|UI)$/
+const UNIT_SIGN = /^(?:[kmnpcd]?(?:g|mol|J|L|l|W|Wh|Ah|m|s|cal|eV|U|N|Pa|V|A|K)|[KkMGTP]?i?(?:B|bit|b)|I?U|UI)$/
 /** What is counted by the request or by the user, and names cut short that take no s. Not "tools/call", nor "models/user". */
 const COUNTED = /^(?:tokens?|toks?|requests|reqs?|calls|messages|msgs?|events|errors|queries|allocs|ops?)$/
 /** What "per" may come before besides a measure or a time. */
@@ -614,94 +692,292 @@ const COUNTED_BY = /^(?:request|req|op|token|frame|user|session|turn)$/
 
 const RATE_RULES = new Map<Spoken, RegExp>()
 
-/** A number, what it counts, and after a slash one of a language's `rates`: "120 tokens/s", "5 mg/kg", "10/min". */
+/** A number, what it counts, and after a slash one of a language's `rates`, or several: "120 tokens/s", "5 mg/kg/day", "10/min". */
 function rateRule(language: Spoken): RegExp {
   let rule = RATE_RULES.get(language)
   if (rule === undefined) {
     const { rates, scales } = WORDS[language]
     const by = Object.keys(rates).sort((a, b) => b.length - a.length).join('|')
-    rule = new RegExp(String.raw`(?<![\p{L}\p{N}_$/:.,])(\d[\d.,]*(?:[kKMB](?![\p{L}\p{M}])|\s(?:${Object.values(scales).flat().join('|')})(?=\s))?)(\s?)([\p{L}\p{M}]+|×)?\/(${by})(?![\p{L}\p{M}\p{N}_/(-]|\.[\p{L}\p{N}]|\s\d)`, 'gu')
+    rule = new RegExp(String.raw`(?<![\p{L}\p{N}_$/:.,])(\d[\d.,]*(?:${POWER}|[kKMB](?![\p{L}\p{M}])|\s(?:${Object.values(scales).flat().join('|')})(?=\s))?)(\s?)([\p{L}\p{M}]+[²³]?|×)?((?:\/(?:${by}))+${language === 'en' ? '(?:\\/(?!max|avg|mean)[A-Za-z]{2,})?' : ''})(?![\p{L}\p{M}\p{N}_/(-]|\.[\p{L}\p{N}]|\s\d)`, 'gu')
     RATE_RULES.set(language, rule)
   }
   return rule
 }
 
-/** Whether `what` is counted by `by`, so that the slash between them is "per". Not in "3 month/year fields", "2 max/min", "1 file/s". */
-function isRate(what: string | undefined, by: string, { plural, rates, units }: Words): boolean {
-  const isMeasure = MEASURES.includes(by) || /[²³]$/.test(by)
-  if (what === undefined) return !isMeasure && !COUNTED_BY.test(by)
-  if (units[`${what}/${by}`] !== undefined) return false
-  if (UNIT_SIGN.test(what) || units[what] !== undefined) return true
-  if (isMeasure) return false
+/** Whether `what` is counted by `by`, so that the slash between them is "per". Not in "3 month/year fields", "2 max/min", "1 file/s", "802.11b/g". */
+function isRate(what: string | undefined, [by = '', ...others]: readonly string[], { plural, rates, units }: Words): boolean {
+  const isMeasure = (one: string) => MEASURES.includes(one) || /[²³]$/.test(one)
+  if (units[`${what}/${by}`] !== undefined) return others.length > 0
+  // "3 reports/day/week" is a choice; but "m/s/s", and "km/h/s".
+  const isTime = (one: string) => rates[one] !== undefined && !isMeasure(one) && !COUNTED_BY.test(one)
+  if (isTime(by) && others.some(other => other !== by && isTime(other))) return false
+  if (what === undefined) return !isMeasure(by) && !COUNTED_BY.test(by)
+  if (/[bB]$/.test(what) && isMeasure(by)) return false
+  if (UNIT_SIGN.test(what.replace(/[²³]$/, '')) || units[what] !== undefined) return true
+  // "cells/mL", "people/km²"; not "3 files/g".
+  if (isMeasure(by)) return /[²³]$/.test(by) || (by !== 'g' && by !== 'l' && by !== 'm' && by !== 'K' && plural.test(what))
   if (COUNTED.test(what)) return true
   return !COUNTED_BY.test(by) && (/^[x×]$/.test(what) || (plural.test(what) && rates[what] === undefined))
 }
 
-/** A number, or a name of one letter, a Greek one by its name: what a formula written without $ is surely made of. */
-const SIMPLE = String.raw`(?:\d+(?:\.\d+)?[a-z]?|[A-Za-z]\d?|${GREEK.join('|')})[²³]?`
-/** What brackets hold where they are surely maths: "(n + 1)", "(2n)". Not "(1)", "(auth)", "(a|b)", nor "(10-20)", a range. */
-const SUM = String.raw`\((?=[^()]*[A-Za-z+*×])(?:\d+[a-z]|${SIMPLE}(?:\s?[-+−*×]\s?${SIMPLE})+)\)`
-const SURE = String.raw`(?:${SUM}|√(?:[A-Za-z\d]+|${SUM})|∂[A-Za-z]*)`
-/** A division with maths on one side at least: "1/(n+1)", "sd/√n", "∂L/∂w". */
-const DIVISION = new RegExp(
-  String.raw`(?<![\p{L}\p{N}_/.)√∂^$-])(?:(${SURE}|${SIMPLE}|[A-Za-z]+(?=\s?/\s?√))\s?/\s?(${SURE})|(${SURE})\s?/\s?(${SIMPLE}))(?![\p{L}\p{N}_/(^]|\.[\p{L}\p{N}])`,
-  'gu',
-)
-
-const RAISED_SIGNS = '⁰¹²³⁴⁵⁶⁷⁸⁹'
-const ofPower = (power: string) => (power === '2' ? 'squared' : power === '3' ? 'cubed' : `to the ${power.replace(/[-−⁻]/, 'minus ')}`)
-/** A power of ten, and the number it multiplies: "4×10⁻⁶", "10^-6". Not "1.10⁻⁶", which has two readings. */
-const TEN = /(?<![\p{L}\p{N}_^/]|\d[.,])(?:(\d+(?:[.,]\d+)*)\s?[×x*·⋅]\s?)?10(?:(⁻?[⁰¹²³⁴-⁹]+)|\^([-−]?\d+))(?![\p{L}\p{N}^/⁺⁻]|\.\d)/gu
-/**
- * One letter or a number, squared or cubed in signs: "x²", "5³". A word's ², and a year's, is a
- * note's; and C², L², H² and S² may be spaces, which are said "C two".
- */
-const SQUARE = new RegExp(String.raw`(?<![\p{L}\p{N}_^/.,'’$€£#])(?!(?:19|20)\d\d[²³]|[CHLS][²³])(\d*[A-Za-z]|(?:${GREEK.join('|')}) ?|\d+(?:[.,]\d+)?)([²³])(?![\p{L}\p{N}^/⁺⁻])`, 'gu')
+/** A unit that may have a power below zero: "m·s⁻¹", "W·m⁻²·K⁻¹". */
+const UNIT = String.raw`(?:[kKMGmcdnpfµ]?(?:mol|m|g|s|J|L|l|W|N|Pa|V|A|K|C|F|T|Hz|eV|cal|bar|M)|h|d)`
+/** Any word may have one in raised signs, "molecule⁻¹", but a name of maths: "sin⁻¹". */
+const UNIT_WORD = String.raw`(?:${UNIT}|(?!(?:${GREEK.join('|')}|${FUNCTION})⁻)[a-z]{3,}(?=⁻))`
+const BELOW = String.raw`(?:⁻([¹²³])|\^-([123])|\^\{-([123])\})`
+const COMPOUND = new RegExp(String.raw`(?<![\p{L}\p{N}_$/:.,^])(\d[\d.,]*(?:${POWER})?\s?(?:[a-z]{2,}s[·⋅* ])?)?((?:${UNIT}[²³]?[·⋅* ])*${UNIT_WORD}${BELOW}(?:[·⋅* ]?${UNIT_WORD}${BELOW})*)(?![\p{L}\p{N}_^/⁺⁻])`, 'gu')
+const UNIT_BELOW = new RegExp(String.raw`[·⋅* ]?(${UNIT_WORD})${BELOW}`, 'gu')
 
 /**
- * Rates, divisions and powers written without $. Each only where its signs can mean nothing else;
- * in any other text a slash, a ² and a ^ are left for the rules after these, and for the voice.
+ * Units with raised signs as they are with slashes, "4 m·s⁻¹" as "4 m/s", which the rule of rates
+ * then says. Without a number, one letter is no unit: "s⁻¹" is a power.
  */
-function sayQuantities(text: string, language: Spoken, equation: (words: string) => string): string {
-  if (!/[/^⁰¹²³⁴-⁹]/.test(text)) return text
-  const w = WORDS[language]
-  const mathsOf = (side: string) => sayMath(side.replace(/√\(?([^()]*)\)?/, '\\sqrt{$1}').replace(/∂/, '\\partial ').replace(/−/g, '-'))
-  return (
-    text
-      // "9.8 m/s²": its unit is named below.
-      .replace(/(?<=\d\s?m\/s)²(?![\p{L}\p{N}/])/gu, language === 'en' ? ' squared' : '²')
-      .replace(rateRule(language), (rate: string, count: string, space: string, what: string | undefined, by: string) =>
-        isRate(what, by, w) ? `${count}${space}${what ?? ''} ${w.rates[by]}` : rate,
-      )
-      // What brackets hold is set apart by a pause: "1 over, n plus 1" is not "1 over n, plus 1".
-      .replace(DIVISION, (_, top?: string, under?: string, sum?: string, by?: string) => {
-        const [over, below] = [top ?? sum ?? '', under ?? by ?? '']
-        const pause = (side: string) => (side.startsWith('(') ? ',' : '')
-        return `${equation(`${mathsOf(over)}${pause(over)} over${pause(below)} ${mathsOf(below)}`)}${pause(below)}`
+function slashUnits(text: string, language: Spoken): string {
+  const { rates } = WORDS[language]
+  const per = (by: string) => rates[by] ?? (language === 'en' ? `per ${by.replace('²', ' squared').replace('³', ' cubed')}` : undefined)
+  return text
+    .replace(/(\d\s?\p{L}{1,3})\/\((\p{L}{1,3}[²³]?)[·⋅* ](\p{L}{1,3}[²³]?)\)/gu, '$1/$2/$3')
+    .replace(/(?<=\d\s?[\p{L}]{1,3}\/[sm])\^([23])(?![\p{L}\p{N}/]|\.\d)/gu, (_, power: string) => (power === '2' ? '²' : '³'))
+    // "in kg/m³", with no number.
+    .replace(/(?<![\p{L}\p{N}_/.]|\d\s)([kmnµc]?(?:g|m|N|W|J|A|mol))\/([sm]|[cmk]m)(²|³|\^2|\^3)(?![\p{L}\p{N}_/])/gu, (found: string, what: string, unit: string, power: string) => {
+      const by = rates[unit + power.replace('^2', '²').replace('^3', '³')]
+      return by === undefined ? found : `${what} ${by}`
+    })
+    .replace(COMPOUND, (found: string, count: string | undefined, compound: string) => {
+      if (count === undefined && !/[·⋅]/.test(compound) && !/^\p{L}{2}/u.test(compound)) return found
+      // "in cm⁻¹", with no number.
+      if (count === undefined && /^\p{L}+⁻¹$/u.test(compound)) return language === 'en' ? `inverse ${compound.slice(0, -2)}` : found
+      const bys: string[] = []
+      const what = compound.replace(UNIT_BELOW, (_, unit: string, ...powers: string[]) => {
+        bys.push(`${unit}${['', '', '²', '³'][Number((powers[0] ?? powers[1] ?? powers[2])!.normalize('NFKC'))]}`)
+        return ''
       })
-      .replace(TEN, (_, count: string | undefined, raised: string | undefined, power: string | undefined) => {
-        const times = count === undefined ? '' : `${inMarksOf('en', count, false)} times `
-        return equation(`${times}10 ${ofPower(power ?? [...raised!].map(c => (c === '⁻' ? '-' : RAISED_SIGNS.indexOf(c))).join(''))}`)
-      })
-      .replace(SQUARE, (found: string, base: string, sign: string, at: number, whole: string) => {
-        const before = whole.slice(0, at)
-        // French says "x²" right by itself, but in the English of "O(n²)"; and after a number, or
-        // alone, m² is a unit in any language but English.
-        const isUnit = /^\d+[A-Za-z]$|^m$/.test(base) || (/^[a-z]$/i.test(base) && /\d\s?$/.test(before))
-        if (language === 'fr' ? !/\bO\([^()]*$/.test(before) : language !== 'en' && isUnit) return found
-        return equation(`${spellA(base.trim())} ${ofPower(sign === '²' ? '2' : '3')}`)
-      })
-  )
+      if (count !== undefined && /^\p{L}+$/u.test(what) && bys.every(by => rates[by] !== undefined)) return `${count}${what}/${bys.join('/')}`
+      return bys.every(by => per(by) !== undefined) ? `${count?.replace(/[·⋅*]$/, '') ?? ''}${what} ${bys.map(per).join(' ')}` : found
+    })
 }
 
-/** The signs those rules look for, and the first of the characters that stand for them, as MARKS do for a secret. */
-const QUANTITY_SIGNS = `/^${RAISED_SIGNS}`
-const FIRST_SIGN = 0xfdd2
+/** One letter with an index or none: "x", "x₁", "xᵢ". */
+const LETTER = String.raw`[A-Za-z][${LOWERED}]*`
+/** What has a power: a number, or letters each with its own, and a number before them: "10⁻⁶", "4×10⁸", "2x²y³", "4 pi r²". */
+const RAISED_TERM = String.raw`(?:\d+(?:[.,]\d+)*\s?[×x*·⋅]\s?(?=10))?(?:\d+(?:[.,]\d+)?${POWER}|(?:\d+(?:\.\d+)? ?)?(?:${GREEK_LETTER}${POWER}|(?:${GREEK_LETTER})?${LETTER}${POWER}|(?:${FUNCTION})${POWER})(?:${LETTER}${POWER}){0,4}(?:${LETTER})?)`
+/** Not within a word, a price, a path or a name: "API³", "$500²", "GPT-4²", "v1.2^rc"; nor before more of one. */
+const NOT_BEFORE = String.raw`(?<![\p{L}\p{N}_^/'’$€£#@\\]|[\p{L}\p{N}][.,]|\p{L}{2}-)`
+const NOT_AFTER = String.raw`(?![\p{L}\p{N}_^/⁺⁻]|\.\d)`
+const POWERS = new RegExp(NOT_BEFORE + RAISED_TERM + NOT_AFTER, 'gu')
 
-/** Code, in which "a/(b+c)" may be a pattern or a path, with the signs hidden that those rules would read. `say` puts them back. */
+/**
+ * Whether the voice, or the sentence, has another reading for a power: a note's mark after a year
+ * or as "¹", a space, "L²" or "C^k", said "C k", "1.10⁻⁶", and what French says by itself.
+ */
+function isOtherwise(number: string | undefined, letter: string | undefined, power: string, language: Spoken, before: string): boolean {
+  if (/^(?:¹|\^\{?1\}?)$/.test(power)) return number !== '10'
+  // The French voice says "5²" right by itself.
+  if (language === 'fr' && number !== undefined && number !== '10' && /^[²³]$/.test(power)) return true
+  if (number !== undefined) return !power.startsWith('^') && (/[.,]10$/.test(number) || (/^(?:19|20)\d\d$/.test(number) && power.length < 3))
+  if (/^[CHLS]$/.test(letter ?? '') && !/[⁻−-]/.test(power)) return true
+  if (!/^[²³]$/.test(power)) return false
+  // After a number, or alone, m² is a unit in any language but English.
+  return language === 'fr' ? !/\bO\([^()]*$/.test(before) : language !== 'en' && letter === 'm'
+}
+
+/** Names that are not one letter's, and may be in maths. */
+const NAMES = new RegExp(String.raw`(?<![A-Za-z])(?:${GREEK.join('|')}|${FUNCTION}|max|min)(?![A-Za-z])`, 'g')
+/** What brackets hold, with brackets in it or not. */
+const BRACKET = String.raw`\((?:[^()]|\([^()]*\)){1,60}\)`
+const FIGURE = String.raw`\d+(?:\.\d+)?`
+/** One side of a division: "dy", "delta x", "2 sigma²", "TP", "2n", "∂L", "√n", "n(n+1)", "(x - mu)²", "3". */
+const SIDE = [
+  String.raw`(?:‖[^‖\n]{1,60}‖|[A-Za-z]['′]{1,2}${BRACKET})[${LOWERED}]*(?:${POWER})?`,
+  String.raw`d²? ?(?:${GREEK_LETTER}|[A-Za-z])²?(?![\w²³])`,
+  String.raw`(?:${FIGURE} ?)?${GREEK_LETTER}(?:${BRACKET}|${LETTER}(?!\w))(?:${POWER})?`,
+  String.raw`(?:${FIGURE} ?)?(?:${GREEK_LETTER}|∂)[${LOWERED}]*(?:${POWER})?`,
+  String.raw`(?:(?:${FIGURE} ?)?(?:[∂∇](?:${POWER})? ?|√ ?(?!\d))|${FIGURE})?(?:${BRACKET}(?:${POWER})?|[A-Za-z]\w*[${LOWERED}]*(?:${BRACKET}|${POWER})?)`,
+  String.raw`${ACCENTED_LETTER}[${LOWERED}]*(?:${BRACKET}|${POWER})?`,
+  String.raw`√?${FIGURE}(?:${POWER})?`,
+].join('|')
+const DIVISION = new RegExp(String.raw`(?<![\p{L}\p{N}_/.)√∂^$\\-])(${SIDE})\s?/\s?(${SIDE})(?![\p{L}\p{N}_/(^]|\.[\p{L}\p{N}])`, 'gu')
+/** "dy/dx", "d²y/dx²", "dtheta/dt". Not "dl/dt", two tags, nor "du/df", two commands. */
+const DERIVED = new RegExp(String.raw`^d(?!l/dt)²? ?(?:${GREEK_LETTER}|[A-Za-z])?/d ?(?:${GREEK_LETTER}|[q-zL])²?$`)
+
+const SUMMED = new RegExp(String.raw`^(?:[\w\s.+\-−*×·⋅/^{}()√∂‖⁰¹²³⁴-ⁿ${LOWERED}]|${ACCENTED_LETTER})+$`)
+
+/** Whether what brackets hold is surely a sum or a product, over or under `other`: "(n + 1)", "(2n)", "(TP+FP)" under TP. Not "(1)", "(auth)", nor "(10-20)", a range. */
+function isSum(side: string, other: string): boolean {
+  const inside = /\((.*)\)/.exec(side)?.[1]?.trim() ?? ''
+  // "a-z" is a range.
+  if (!SUMMED.test(inside) || /^a-z$/i.test(inside)) return false
+  const names = inside.replace(NAMES, ' ').match(/[A-Za-z]\w+/g) ?? []
+  const isShort = names.every(name => /^[A-Za-z]\d?$/.test(name))
+  // "(-1)^k", "(0.5)ⁿ"; but "(2)²" has a note's mark.
+  if (/^[-−]?[\d.]+$/.test(inside)) return /\)(?:\^|ⁿ)/.test(side) || (/^[-−]/.test(inside) && /\)./.test(side))
+  if (isShort) return /[√^‖]|\S\s?[+*×·⋅]\s?\S|[\w)][⁰¹²³⁴-ⁿ]/.test(inside) || (/[A-Za-z]/.test(inside) && /[-−]|\d ?[A-Za-z]/.test(inside))
+  // Longer names may be a path's or a choice's, "read/(write+exec)", but where they can only be counts.
+  const terms = inside.split(/(?<=\s)[+*×·⋅−-]\s+|(?<=\S)[+*×·⋅](?=\S)/).map(term => term.trim())
+  if (inside.split(/\s?[-−]\s?/).includes(other)) return true
+  if (terms.length < 2 || !terms.every(term => /^\w+$/.test(term))) return false
+  return terms.includes(other) || terms.some(term => /^\d+$/.test(term)) || terms.every(term => /^[A-Z\d]+$/.test(term)) || /^[\d.]+$|[+*×]/.test(other) || (/ [+*×-] /.test(inside) && !/^(?:and|or)$/.test(other))
+}
+
+const POWERED = new RegExp(`^(?:${FIGURE}|(?:${FIGURE} ?)?(?:${GREEK_LETTER})?(?:${LETTER})?)(?:${POWER})$`)
+/** "x₁"; not "H₂", a gas. */
+const INDEXED_ONLY = new RegExp(`^(?:${GREEK_LETTER}|(?![FHNO]₂)[A-Za-z])[${LOWERED}]+$`)
+/** A number, a letter, a Greek letter, or a number and one of them: "2 pi", "T", "4". */
+const SINGLE = new RegExp(`^(?:${FIGURE} ?)?(?:${GREEK_LETTER}|[A-Za-z])?$`)
+/** A function's value, "log(n)", "P(A|B)". Not "O(n)", which a slash may set beside another, "O(n)/O(1)". */
+const VALUE = new RegExp(`^(?:${FUNCTION}|(?!O)[A-Za-z])\\((?:${GREEK_LETTER}|[A-Za-z\\d])(?:\\s?[|,]\\s?(?:${GREEK_LETTER}|[A-Za-z\\d]))*\\)$`)
+/** Whether a slash between `over` and `below` is a division's. Not "n/2", "p/q", "y/n", nor "foo/bar": those may be a path or a choice. */
+function isDivision(over: string, below: string, whole: string): boolean {
+  if ((DERIVED.test(`${over}/${below}`) && !/\b(?:vim?|html|tags?)\b/i.test(whole)) || [over, below].every(side => /^(?:∂|delta (?=[A-Za-z]))/.test(side))) return true
+  const isSure = (side: string, other: string) => /[√∂∇‖'′]/.test(side) || (side.includes('(') ? VALUE.test(side) || isSum(side, other) : POWERED.test(side) || INDEXED_ONLY.test(side))
+  const both = `${over}/${below}`
+  // A Greek letter and a number: "π/2", "2π/λ", "h/2π". Not "2 alpha/beta releases". And "1/x", which would be "1 times".
+  if (/\d/.test(both) && SINGLE.test(over) && SINGLE.test(below) && (/^[\d.]+\/x$/.test(both) || (/[a-z]{2}/.test(both) && !/(?:alpha|beta|gamma)\/(?:alpha|beta|gamma)/.test(both)))) return true
+  // A letter with an accent of maths is in no path.
+  if (HAS_ACCENT.test(over + below)) return true
+  const isShort = (side: string) => /^(?:[\d.]+ ?)?(?:[A-Za-z]\d?)?$/.test(side.replace(NAMES, '').trim())
+  // "m³/h" and "m/s²" are units'.
+  if (/^(?:[\d.]+ ?)?m[²³]\/|^(?:[\d.]+ ?)?[mgNWJA]\/[sm](?:[²³]|\^[23])$/.test(both)) return false
+  const [top, under] = [isSure(over, below), isSure(below, over)]
+  // A longer name is a division's beside a sum, not beside "f(x)".
+  const isNamed = (side: string, other: string) => /^\w+$/.test(side) && !VALUE.test(other)
+  return (top && under) || (under && (isShort(over) || isNamed(over, below))) || (top && (isShort(below) || (over.includes('(') && isNamed(below, over))))
+}
+
+/** Signs the voice is silent at, or says wrong: between two things, and before one. */
+const JOINING = '∈∉∋⊂⊆⊄⊊⊃⊇⊋∪∩∖∧∨⊕⊗⊙∘⇔⟺⟹⊢⊨↦≪≫≅≃≉≢≲≳≜≔⊥⟂∥∓'
+const LEADING = '∀∃∄∑∏∫∮∂∇¬∠'
+/** Letters drawn for maths, "ℝ", which the voice gives by their number in Unicode. */
+const DRAWN_LETTERS = 'ℂ\\u210a-\\u2113ℕℙ-ℝℤℬℭℯ-ℱℳℴ\\u{1d400}-\\u{1d7ff}'
+
+/** What may stand beside such a sign; a letter there is said with it, as "a" is no article. */
+const LONE = String.raw`(?<![\p{L}\p{N}_'’\ufdd2])[A-Za-z]`
+const JOINED = String.raw`(?<=[\p{L}\p{N}\p{M})\]}⟩‖⌋⌉∅%\ue000-\uf8ff]\s?)(?:[${JOINING}]|[${JOINING}]\s?¬)(?=\s?[\p{L}\p{N}([{⟨‖⌊⌈√∅−${LEADING}\ue000-\uf8ff-])`
+const LED = String.raw`(?<!\ufdd2)(?:∇\s?[·⋅×]|[${LEADING}](?:[${LOWERED}]+|_\{[^{}]{1,30}\}|_\w(?!\w))?(?:${POWER})?)(?=\s?[\p{L}\p{N}([{‖⌊⌈√${LEADING}\ue000-\uf8ff])`
+const AFTER_SIGN = String.raw`(?:\s?(?!a \p{L})[A-Za-z](?![\p{L}\p{N}_'’])(?:\([^()]{1,20}\))?)?`
+const PAIRED = String.raw`(?<!\ufdd2)(?:‖[^‖\n]{1,60}‖[${LOWERED}]*(?:${POWER})?|⌊[^⌋\n]{1,60}⌋|⌈[^⌉\n]{1,60}⌉|∅)`
+const PRIMED = String.raw`${LONE}(?:′{1,2}(?:\([^()]{1,20}\))?|'{1,2}\([^()]{1,20}\))(?![\p{L}\p{N}])`
+const SAID_SIGNS = new RegExp(`${PAIRED}|${PRIMED}|(?:${LONE}\\s?)?${JOINED}${AFTER_SIGN}|${LED}${AFTER_SIGN}`, 'gu')
+const ACCENTED = new RegExp(String.raw`(?<![\p{L}\p{N}\ufdd2])${ACCENTED_LETTER}[${LOWERED}]*(?:${POWER})?(?![\p{L}\p{M}/])`, 'gu')
+/** A letter with an index that is not one figure, which the voice says; and "a₀", which it takes for the article. */
+const INDEXED = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${GREEK_LETTER}|[A-Za-z])(?:[₀-₉]*[ₐ-ₜᵢ-ᵪⱼ]|[₀-₉]{2}|(?<=[aA])[₀-₉])[${LOWERED}]*(?![\p{L}\p{N}⁺⁻])`, 'gu')
+
+/** An equation as EQUATION has it, with any power and the signs above. */
+const ANY_TERM = String.raw`(?:[-−]\s?)?(?:${RAISED_TERM}|\d+(?:\.\d+)?[xyzn]?|[A-Za-z][A-Za-z0-9]*[${LOWERED}]*)`
+const ANY_EQUATION = new RegExp(String.raw`(?<![\p{L}\p{N}_.^$\\/#'’-])${ANY_TERM}(?:(?:${OPERATOR}|\s*[${JOINING}]\s*)${ANY_TERM})+(?![\p{L}\p{N}_^/⁺⁻])`, 'gu')
+const FIRST_POWER = new RegExp(String.raw`(?:(\d+(?:[.,]\d+)?)|([A-Za-z])[${LOWERED}]*|)(${POWER})`, 'u')
+/** A hyphen beside a power: "2^32-1", "1-x²", "x²-y²". Not "10^3-10^5", which may be a range. */
+const MINUS = new RegExp(
+  [
+    String.raw`(?<=[\p{L}\p{N})${LOWERED}](?:${POWER})\s?)-(?=\s?(?:[A-Za-z](?:${POWER})|(?:${FIGURE}[a-z]?|[B-Zb-z])(?![\p{L}\p{N}_^-]|\.\d)))`,
+    String.raw`(?<=(?<![\p{L}\p{N}_.^-])(?:${FIGURE}[a-z]?|[A-Za-z])\s?)-(?=\s?${RAISED_TERM}${NOT_AFTER})`,
+  ].join('|'),
+  'gu',
+)
+const RAISED_BRACKET = new RegExp(String.raw`(?<![\p{L}\p{N}_)])${BRACKET}(?:${POWER})${NOT_AFTER}`, 'gu')
+const RANGE_OF_POWERS = new RegExp(String.raw`(${POWER})(?:\s?–\s?|-)(?=(?:\d[\d.,]*\s?[×x·]\s?)?\d+(?:${POWER}))`, 'gu')
+const ABOUT_A_POWER = new RegExp(String.raw`~(?=\d[\d.,]*(?:\s?[×x·]\s?10)?(?:${POWER}))`, 'gu')
+const POWER_OF_UNITS = new RegExp(String.raw`(?<=10(?:${POWER}))\s?([\p{L}/]+)(?![\p{L}\p{N}_/])`, 'gu')
+
+const DRAWN_LETTER = new RegExp(`(?<!\\ufdd2)[${DRAWN_LETTERS}]`, 'gu')
+const ION = new RegExp(String.raw`(?<=[\p{L}${LOWERED})\]])([⁰¹²³⁴-⁹]?)([⁺⁻])(?![\p{L}\p{N}⁺⁻])`, 'gu')
+const JOINING_SIGN = new RegExp(`[${JOINING}]`)
+const ANY_POWER = new RegExp(POWER, 'gu')
+
+/** What the rules below look for, but a slash; and with it. */
+const MATHS_SIGN = new RegExp(`[\\^′${RAISED}ᵀ⁺⁻${LOWERED}${JOINING}${LEADING}∅‖⌊⌈${DRAWN_LETTERS}${Object.keys(ACCENT_MARKS).join('')}ŷȳẏẋẑ]|(?<![\\p{L}\\p{N}])[A-Za-z]'{1,2}\\(`, 'u')
+const QUANTITY = new RegExp(`/|${MATHS_SIGN.source}`, 'u')
+const UNSHIELDED = new RegExp(`(?![${RAISED}ᵀ⁺⁻])(?=${QUANTITY.source})`, 'gu')
+
+/**
+ * Rates, divisions, powers and signs of maths written without $. Each only where its signs can mean
+ * nothing else; in any other text a slash, a ² and a ^ are left for the rules after these, and for the voice.
+ */
+function sayQuantities(text: string, language: Spoken, put: (words: string) => string): string {
+  if (!QUANTITY.test(text)) return text
+  let made = ''
+  const equation = (words: string) => {
+    const mark = put(words)
+    made += mark
+    return mark
+  }
+  const w = WORDS[language]
+  const isEnglish = language === 'en'
+  const mathsOf = (side: string) =>
+    sayMath(
+      side
+        // "1,5×10⁻⁶", "1.5 x 10^-6": the number in English marks.
+        .replace(/^(\d[\d.,]*)\s?[x×*·⋅]\s?(?=10)/, (_, count: string) => `${inMarksOf('en', count, false)}\\times `)
+        .replace(/√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|(\w+))/g, (_, inside?: string, one?: string) => `\\sqrt{${inside ?? one}}`)
+        // "true_pos" is a name, not a letter and its index.
+        .replace(/(?<=\w\w)_|_(?=\w\w)/g, ' '),
+    )
+  const sayPower = (found: string, at: number, whole: string) => {
+    const [, number, letter, power = ''] = FIRST_POWER.exec(found) ?? []
+    return isOtherwise(number, letter, power, language, whole.slice(0, at)) ? found : equation(mathsOf(found))
+  }
+  const sayRates = (one: string) =>
+    one.replace(rateRule(language), (rate: string, count: string, space: string, what: string | undefined, by: string) => {
+      const bys = by.slice(1).split('/')
+      return isRate(what, bys, w) ? `${count}${space}${what ?? ''} ${bys.map(unit => w.rates[unit] ?? `per ${unit}`).join(' ')}` : rate
+    })
+  // What brackets hold is set apart by a pause: "1 over, n plus 1" is not "1 over n, plus 1".
+  const sayDivision = (found: string, over: string, below: string, _at: number, whole: string) => {
+    if (!isDivision(over.trim(), below.trim(), whole)) return found
+    const pause = (side: string) => (side.includes('(') && !side.startsWith('√') ? ',' : '')
+    return `${equation(`${mathsOf(over)}${pause(over)} over${pause(below)} ${mathsOf(below)}`)}${pause(below)}`
+  }
+  // Most texts here have a path, and nothing of maths.
+  if (!MATHS_SIGN.test(text)) return sayRates(slashUnits(text, language)).replace(DIVISION, sayDivision)
+  const maths =
+    // "9.8 m/s²": its unit is named below.
+    sayRates(slashUnits(text.replace(DRAWN_LETTER, letter => letter.normalize('NFKC')), language).replace(/(?<=\d\s?m\/s)²(?![\p{L}\p{N}/])/gu, isEnglish ? ' squared' : '²'))
+      .replace(/(?<![\p{L}_])([kcmnµd]m|ft)([²³])(?![\p{L}\p{N}/])/gu, (found: string, unit: string, power: string) => (isEnglish ? `${unit} ${power === '²' ? 'squared' : 'cubed'}` : found))
+      .replace(POWER_OF_UNITS, (found: string, unit: string) => (Object.hasOwn(w.units, unit) ? ` ${w.units[unit]![1]}` : found))
+      // "E = mc²": two letters, not a word nor "= 5 cm²".
+      .replace(/(?<=[=¼-¾⅓⅔]\s?)(?![kcmnd]m)([a-z])([a-z])(?=[²³]|\^[23](?!\w))/g, '$1 $2')
+      // An ion's charge, "Fe²⁺".
+      .replace(ION, (_, count: string, sign: string) =>
+        ` ${equation(`${count.normalize('NFKC')} ${sign === '⁺' ? 'plus' : 'minus'}`)}`,
+      )
+      // A commit's second parent is no square.
+      .replace(/(?:\bHEAD|(?<=\w)~\d*)\^\d+/g, equation)
+      .replace(DIVISION, sayDivision)
+      .replace(ACCENTED, found => equation(sayMath(found)))
+      .replace(RAISED_BRACKET, found => (isSum(found, '') ? equation(mathsOf(found)) : found))
+      .replace(ANY_EQUATION, (terms: string, at: number, whole: string) => {
+        const isRaised = FIRST_POWER.test(terms)
+        const isJoined = JOINING_SIGN.test(terms)
+        // The rest is EQUATION's, or for the voice, which says "+"; and French says "x²" by itself.
+        if (!isJoined && !(isRaised && (RELATION.test(terms) || /\s[-−]\s/.test(terms)))) return terms
+        if (language === 'fr' && !isJoined && !/[\^⁰¹⁴-ⁿ]/.test(terms)) return terms
+        if (!isMaths(terms.replace(ANY_POWER, '').replace(NAMES, ''))) return terms
+        // "x² - a lot": a dash, and an article.
+        if (/\s[aAI]$/.test(terms) && /^ \p{L}{2}/u.test(whole.slice(at + terms.length))) return terms
+        return sayEquation(terms, at, whole, language, equation)
+      })
+      .replace(RANGE_OF_POWERS, `$1 ${w.to} `)
+      .replace(ABOUT_A_POWER, `${w.about} `)
+      .replace(MINUS, () => ` ${equation('minus')} `)
+      .replace(POWERS, sayPower)
+      .replace(INDEXED, found => equation(sayMath(found)))
+      .replace(SAID_SIGNS, found => ` ${equation(sayMath(found))} `)
+  // "Na⁺/K⁺": a slash that is left is silent, and what it parts is not one word.
+  return made === '' ? maths : maths.replace(new RegExp(`(?<=[${made}])/(?=\\S)|(?<=\\S)/(?=[${made}])`, 'g'), ' ')
+}
+
+/** An equation's words. A last number with a unit after it stays in the sentence, said with its unit in the sentence's language. */
+function sayEquation(terms: string, at: number, whole: string, language: Spoken, equation: (words: string) => string): string {
+  const last = LAST_NUMBER.exec(terms)
+  const isUnitAfter = last !== null && startsWithUnit(whole.slice(at + terms.length), language)
+  const maths = isUnitAfter ? terms.slice(0, last.index) + last[1] : terms
+  return `${equation(sayMath(maths))}${isUnitAfter ? ` ${last[2]}` : ''}`
+}
+
+/** Code, in which "a/(b+c)" may be a pattern or a path, with each sign of those rules marked, so that none reads it but a raised one. `say` takes the marks out. */
 export function shielded(code: string, language: Spoken): string {
   if (sayQuantities(code, language, () => '') === code) return code
-  return code.replace(/[/^⁰¹²³⁴-⁹]/g, sign => String.fromCharCode(FIRST_SIGN + QUANTITY_SIGNS.indexOf(sign)))
+  return code.replace(UNSHIELDED, '\ufdd2')
 }
 
 const UNIT_RULES = new Map<Spoken, RegExp>()
@@ -749,37 +1025,31 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
     .replace(/(?<=^|[\s(=<>≤≥≈~±+–-])\.(?=\d+(?![\p{L}\p{N}_]|\.\d))/gu, '0.')
     // Inline maths, before anything else reads its marks.
     .replace(FORMULA, (_, command?: string, against?: string, apart?: string) =>
-      ` ${equation(sayMath(command ?? against ?? apart ?? ''))} `,
+      ` ${equation(sayMath((command ?? against ?? apart ?? '').replace(/\ufdd2/g, '')))} `,
     )
     // "3 × $450": a product, not the two sides of a screen.
     .replace(/(\d)\s*[x×]\s*(?=(?:US|R)?\$\s?\d)|(\$\s?\d[\d.,]*)\s*[x×]\s*(?=\d)/g, (_, count?: string, price?: string) => `${count ?? price} ${w.times} `)
     .replace(moneyRule(language), (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
     .replace(SIGN_LAST, (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
   said = sayQuantities(said, language, equation)
-    .replace(/[\ufdd2-\ufddd]/g, sign => QUANTITY_SIGNS.charAt(sign.charCodeAt(0) - FIRST_SIGN))
+    .replace(/\ufdd2/g, '')
     .replace(/(?<![\w/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\w/])/g, (date: string, first: string, second: string, year: string, at: number, whole: string) =>
       sayDate(first, second, year, whole.slice(0, at), language) ?? date,
     )
     .replace(/(?<![\w/.])(\d{4})\/(\d{2})\/(\d{2})(?![\w/])/g, '$1-$2-$3')
     // "(a - b)^2" outside $: the power is of what the brackets hold.
     .replace(/(?<![\w)])\([^()]{1,40}\)\^[23]\b/g, (power: string) => equation(sayMath(power)))
-    // An equation written without $, before the path rule reads its slashes. A last number with
-    // a unit after it stays in the sentence, said with its unit in the sentence's language.
-    .replace(EQUATION, (terms: string, at: number, whole: string) => {
-      if (!RELATION.test(terms) || !isMaths(terms)) return terms
-      const last = LAST_NUMBER.exec(terms)
-      const isUnitAfter = last !== null && startsWithUnit(whole.slice(at + terms.length), language)
-      const maths = isUnitAfter ? terms.slice(0, last.index) + last[1] : terms
-      const kept = isUnitAfter ? last[2] : ''
-      return `${equation(sayMath(maths.replace(/−/g, '-')))}${kept === '' ? '' : ` ${kept}`}`
-    })
+    // An equation written without $, before the path rule reads its slashes.
+    .replace(EQUATION, (terms: string, at: number, whole: string) =>
+      RELATION.test(terms) && isMaths(terms) ? sayEquation(terms, at, whole, language, equation) : terms,
+    )
     // An identifier says nothing to a listener.
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
     .replace(/\ufdd0+|\ufdd1+/g, (marks: string, at: number, whole: string) => saySecret(marks, whole.slice(0, at), whole.slice(at + marks.length), w))
     .replace(HASH, (hash: string, at: number, whole: string) => sayHash(hash, whole.slice(0, at), whole.slice(at + hash.length), isOnlyHash, w))
     .replace(/(^|\s)[([]\s*[)\]]/g, '$1')
     // reader.ts:42, reader.ts:42-48: the file, then its line.
-    .replace(new RegExp(`(\\S*\\.(?:${EXTENSIONS})):(\\d+)(?:[-–](\\d+))?(?::\\d+)?\\b`, 'g'), (_, file: string, from: string, to?: string) =>
+    .replace(new RegExp(`(?<!\\S)(\\S*\\.(?:${EXTENSIONS})):(\\d+)(?:[-–](\\d+))?(?::\\d+)?\\b`, 'g'), (_, file: string, from: string, to?: string) =>
       to === undefined ? `${file}, ${w.line} ${from}` : `${file}, ${w.lines} ${from} ${w.to} ${to}`,
     )
     // A folder named "a" is the letter, not the article.
@@ -803,7 +1073,7 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
       equation(`${base} times 10 to the ${sign === '-' ? 'minus ' : ''}${power}`),
     )
     .replace(/\bO\(([^()]{1,30})\)/g, (_, inside: string) => equation(`big O of ${spellA(sayPowers(inside))}`))
-    .replace(/\w+\^[23]\b/g, (power: string) => equation(spellA(sayPowers(power))))
+    .replace(/(?<!\w)\w+\^[23]\b/g, (power: string) => equation(spellA(sayPowers(power))))
     // Not "CVE-2024-12345", a reference, nor "2026-11", a month.
     .replace(/(?<![\w.-])(?!\d{4}-(?:0[1-9]|1[0-2])(?!\d))(\d+(?:\.\d+)?)(?:\s*[–—]\s*|-)(\d+(?:\.\d+)?)(?![\w-]|\.\w)/g, `$1 ${w.to} $2`)
     // Not "0x1F", a number in hexadecimal.

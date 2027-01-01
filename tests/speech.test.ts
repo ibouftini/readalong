@@ -313,7 +313,7 @@ test('a power of ten in signs is said, its exponent with it', () => {
   for (const [text, speech] of [
     ['It is 10⁻⁶ or 10^-6.', 'It is 10 to the minus 6 or 10 to the minus 6.'],
     ['About 4×10⁻⁶ of them, or 1.5 x 10^-12.', 'About 4 times 10 to the minus 6 of them, or 1.5 times 10 to the minus 12.'],
-    ['Here p < 10⁻¹¹, over 3·10⁸ rows.', 'Here p < 10 to the minus 11, over 3 times 10 to the 8 rows.'],
+    ['Here p < 10⁻¹¹, over 3·10⁸ rows.', 'Here p is less than 10 to the minus 11, over 3 times 10 to the 8 rows.'],
   ]) expect(said(text!)).toEqual([speech])
   expect(say('Soit 1,5×10⁻⁶ en tout.', 'fr')).toEqual({ speech: 'Soit 1.5 times 10 to the minus 6 en tout.', english: [[1, 8]] })
   expect(lit('About 4×10⁻⁶ now')).toEqual(['About > About', ...['4', 'times', '10', 'to', 'the', 'minus', '6'].map(word => `${word} > 4×10⁻⁶`), 'now > now'])
@@ -321,7 +321,7 @@ test('a power of ten in signs is said, its exponent with it', () => {
 
 test('a letter or a number with ² or ³ is squared or cubed', () => {
   for (const [text, speech] of [
-    ['So x² + y² = z².', 'So x squared + y squared = z squared.'],
+    ['So x² + y² = z².', 'So x squared plus y squared equals z squared.'],
     ['Here 2x² and 5³, with R²=0.9.', 'Here 2x squared and 5 cubed, with R squared=0.9.'],
     ['It is a², or χ² in σ².', 'It is eh squared, or chi squared in sigma squared.'],
     ['It runs in O(n²).', 'It runs in big O of n squared.'],
@@ -336,10 +336,178 @@ test('a letter or a number with ² or ³ is squared or cubed', () => {
 
 test('a footnote mark, and a power that is not sure, are left as they are', () => {
   for (const text of [
-    'See the note² here.', 'In 2023² it was, as the API³ says.', 'It costs $500² now.', 'It is mc² or xᵢ² or x²y.', 'The isotope ¹³C and Fe²⁺.', 'The space L² or C² here.',
-    'It is 1.10⁻⁶ or 10⁻⁶/s.', 'It is 2^n, e^x and a 10^6.5 in all.', 'It is `x²`, `10¹²` and `10^-6` in code.', 'It is km² and r²/h.',
+    'See the note² here.', 'In 2023² it was, as the API³ says.', 'It costs $500² now.', 'It is mc² or GPT-4².', 'The isotope ¹³C here.', 'The space L² or C² here.',
+    'See note x¹, or 5¹.', 'It is 1.10⁻⁶ of it.', 'It is `2^n`, `^10` and `10^-6` in code.', 'The flow in m³/h.', 'It is the 5ᵗʰ or le 2ᵉ.',
   ]) expect(said(text)).toEqual([text.replace(/`/g, '')])
   expect(said('The regex `^10^-6$` is code.')).toEqual(['The regex ^10^-6$ is code.'])
+})
+
+test('a power is said whatever its exponent, in raised signs or after a ^', () => {
+  for (const [text, speech] of [
+    ['It is 2¹⁰, 2³² or x⁴.', 'It is 2 to the 10, 2 to the 32 or x to the 4.'],
+    ['Here s⁻¹ and 2ⁿ, then eˣ and 2ⁿ⁻¹.', 'Here s to the minus 1 and 2 to the n, then e to the x and 2 to the n minus 1.'],
+    ['So σ⁴ and β⁻¹ are small.', 'So sigma to the 4 and beta to the minus 1 are small.'],
+    ['It is x₁² or xᵢ², and x²y³.', 'It is x 1 squared or x i squared, and x squared y cubed.'],
+    ['The area πr² or 4πr².', 'The area pi r squared or 4 pi r squared.'],
+    ['Take Aᵀ and (x − 1)⁴.', 'Take eh transpose and x minus 1, all to the 4.'],
+    ['There are 2^32 of them, n^k at most, and e^-x.', 'There are 2 to the 32 of them, n to the k at most, and e to the minus x.'],
+    ['Then 10^{-6}, x^{n+1} and e^(-x).', 'Then 10 to the minus 6, x to the n plus 1 and e to the minus x.'],
+    ['It runs in O(2^n) or O(n^k).', 'It runs in big O of 2 to the n or big O of n to the k.'],
+    ['So 2^10 = 1024, and 10^6.5 is more.', 'So 2 to the 10 equals 1024, and 10 to the 6.5 is more.'],
+    ['The most is 2^32-1, or 2^31 - 1, or 1-x².', 'The most is 2 to the 32 minus 1, or 2 to the 31 minus 1, or 1 minus x squared.'],
+    ['It is 10³–10⁵ rows, or ~10^6.', 'It is 10 cubed to 10 to the 5 rows, or about 10 to the 6.'],
+    ['So E = mc² here.', 'So E equals m c squared here.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(say('Es ist 2¹⁰ hier.', 'de')).toEqual({ speech: 'Es ist 2 to the 10 hier.', english: [[2, 6]] })
+  // French says ² and ³ by itself, and no other power.
+  expect(sayable('On a x², 3,5² et x⁴ ici.', 'fr')).toBe('On a x², 3,5² et x to the 4 ici.')
+  expect(lit('So 2^32-1 is')).toEqual(['So > So', ...['2', 'to', 'the', '32', 'minus', '1'].map(word => `${word} > 2^32-1`), 'is > is'])
+})
+
+test('a ^ that is no power is left as it is', () => {
+  for (const [text, speech] of [
+    ['See HEAD^2 or HEAD^ here.', 'See HEAD^2 or HEAD^ here.'],
+    ['It needs ^2.0.1, or ^18 || ^20.', 'It needs ^2.0.1, or ^18 || ^20.'],
+    ['Press ^C then ^D.', 'Press ^C then ^D.'],
+    ['See main~1^2, v1.2^rc and abc^def.', 'See main~1^2, v1.2^rc and abc^def.'],
+    ['It is 2^32nd, x^y^z and x^foo.', 'It is 2^32nd, x^y^z and x^foo.'],
+    ['The pattern [^a] and the mark [^1].', 'The pattern [^a] and the mark [^1].'],
+    ['Run `git show HEAD^2` and `x^-1` or `2^(n-1)`.', 'Run git show HEAD squared and x^-1 or 2^(n-1).'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('a raised sign on a unit is "per", and on an ion its charge', () => {
+  for (const [text, speech] of [
+    ['It moves at 4 m·s⁻¹, or 9.8 m s⁻².', 'It moves at 4 meters per second, or 9.8 meters per second squared.'],
+    ['It is 82 kJ·mol⁻¹, or 5 W·m⁻²·K⁻¹.', 'It is 82 kJ per mol, or 5 W per square meter per K.'],
+    ['At 0.5 s⁻¹, or 1700 cm⁻¹.', 'At 0.5 per second, or 1700 per cm.'],
+    ['It has 60 beats·min⁻¹, or 12 cells µL⁻¹.', 'It has 60 beats per minute, or 12 cells per µL.'],
+    ['The Mg²⁺/Ca²⁺ ratio.', 'The Mg 2 plus Ca 2 plus ratio.'],
+    ['Light goes at 3×10⁸ m/s, over 10⁻⁹ s.', 'Light goes at 3 times 10 to the 8 meters per second, over 10 to the minus 9 seconds.'],
+    ['Some Fe²⁺, Na⁺, Cl⁻ and SO₄²⁻.', 'Some Fe 2 plus, Na plus, Cl minus and SO₄ 2 minus.'],
+    ['It covers 5 cm² or 3 km².', 'It covers 5 cm squared or 3 kilometers squared.'],
+    ['It is 9.8 m/s^2 at 5 kg/m^3.', 'It is 9.8 meters per second squared at 5 kg per cubic meter.'],
+    ['Given in kg/m³, m/s² and cm⁻¹.', 'Given in kg per cubic meter, m per second squared and inverse cm.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(sayable('Son 4 m·s⁻¹ y 82 kJ·mol⁻¹.', 'es')).toBe('Son 4 metros por segundo y 82 kJ por mol.')
+  expect(sayable('Sono 5 cm² di Fe²⁺.', 'it')).toBe('Sono 5 cm² di Fe 2 plus.')
+  // No sure word for it in French: as it was.
+  expect(sayable('Soit 9,8 m/s² ici.', 'fr')).toBe('Soit 9,8 mètres par seconde² ici.')
+})
+
+test('a raised sign in code is a power too, and nothing else of it is maths', () => {
+  for (const [text, speech] of [
+    ['It is `O(n²)` in time.', 'It is big O of n squared in time.'],
+    ['It is `x²`, `10¹²` or `2ⁿ`.', 'It is x squared, 10 to the 12 or 2 to the n.'],
+    ['Il tourne toujours en `O(n²)` dans le pire des cas.', 'Il tourne toujours en big O of n squared dans le pire des cas.'],
+    ['It is `file²` and `1/(n²+1)` in code.', 'It is file² and 1(n squared+1) in code.'],
+    ['It is `x ∈ S`, `TP/(TP+FP)`, `dy/dx` and `∇f` here.', 'It is x ∈ S, TP(TP+FP), dy dx and ∇f here.'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('a division of names over their sum, and a derivative, are said', () => {
+  for (const [text, speech] of [
+    ['Precision is TP/(TP+FP).', 'Precision is TP over, TP plus FP.'],
+    ['The rate is hits/(hits+misses) now.', 'The rate is hits over, hits plus misses, now.'],
+    ['It is (TP+TN)/(TP+TN+FP+FN).', 'It is TP plus TN, over, TP plus TN plus FP plus FN.'],
+    ['Take revenue / (users + trials) then.', 'Take revenue over, users plus trials, then.'],
+    ['It is total/(n-1), or true_pos/(true_pos + false_neg).', 'It is total over, n minus 1, or true pos over, true pos plus false neg.'],
+    ['Here dy/dx and dθ/dt.', 'Here d y over d x and d theta over d t.'],
+    ['So d²y/dx² or ∂²u/∂t².', 'So d squared y over d x squared or partial squared u over partial t squared.'],
+    ['The slope is Δx/Δt.', 'The slope is delta x over delta t.'],
+    ['It is 1/√(2π), or 1/(2π).', 'It is 1 over the square root of 2 pi, or 1 over, 2 pi.'],
+    ['It is n(n+1)/2 pairs.', 'It is n times n plus 1, over 2 pairs.'],
+    ['Then v²/c², x^2/2 and (x-μ)²/(2σ²).', 'Then v squared over c squared, x squared over 2 and x minus mu, all squared, over, 2 sigma squared.'],
+    ['It is 1/(1+e^(-x)).', 'It is 1 over, 1 plus e to the minus x.'],
+    ['So (x₁ − x₂)/2, and z = (x̄ − μ)/σ.', 'So x 1 minus x 2, over 2, and z = x bar minus mu, over sigma.'],
+    ['Take π/2, 2π/λ, h/2π, 2/σ and 1/x.', 'Take pi over 2, 2 pi over lambda, h over 2 pi, 2 over sigma and 1 over x.'],
+    ['It is (new - old)/old, price/(1+rate) or (tp + tn)/total.', 'It is new minus old, over old, price over, 1 plus rate, or tp plus tn, over total.'],
+    ['So ‖x‖/2, log(n)/n and P(A|B)/P(B).', 'So the norm of x over 2, log of n, over n and P of eh given B, over, P of B.'],
+    ['Here ∆x/∆t is small.', 'Here delta x over delta t is small.'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('a slash that may be a path or a choice is no division', () => {
+  for (const [text, speech] of [
+    ['Take n/2, p/q, y/n or a/b.', 'Take n 2, p q, y n or eh b.'],
+    ['See the dl/dt tags, and du/df.', 'See the dl dt tags, and du df.'],
+    ['In Vim, df/dt delete.', 'In Vim, df dt delete.'],
+    ['See lambda/theta, and 2 alpha/beta releases.', 'See lambda theta, and 2 alpha beta releases.'],
+    ['Group (auth)/login, (a-z)/index, (10+ items)/page or docs/f(x).', 'Group, auth,login, a-z,index, 10+ items,page or docs f(x).'],
+    ['It is in src/(foo+bar)/x or app/(main).', 'It is in src(foo+bar)x or app(main).'],
+    ['You may read/(write+exec) here.', 'You may read(write+exec) here.'],
+    ['Files db/dx.ts and d/dy.md.', 'Files dx dot ts and dy dot md.'],
+    ['In and/(or not) or 1/2 or 3/(4).', 'In and(or not) or 1/2 or 3(4).'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('the signs of sets, logic and calculus are said between what they join', () => {
+  for (const [text, speech] of [
+    ['So x ∈ S and y ∉ S.', 'So x in S and y not in S.'],
+    ['If A ⊂ B, then A ∪ B = B.', 'If eh subset of B, then eh union B equals B.'],
+    ['Every user ∈ admins ∩ staff.', 'Every user in admins intersected with staff.'],
+    ['For ∀ x ∈ ℝ, ∃ y.', 'For for all x in R, there exists y.'],
+    ['Then ∇f, ∂f and ∇²u.', 'Then the gradient of f, partial f and the Laplacian of u.'],
+    ['The norm ‖x − y‖ is small.', 'The norm the norm of x minus y is small.'],
+    ['So ∑_{k=0}^{n} 2^k.', 'So the sum from k equals 0 to n of 2 to the k.'],
+    ['Here ∑ᵢ xᵢ, ∏ p and ∫ f.', 'Here the sum over i of x i, the product of p and the integral of f.'],
+    ['If S ⊄ T, or x ⟹ y, or ∮ E.', 'If S not subset of T, or x implies y, or the contour integral of E.'],
+    ['So ⌊x/2⌋ and p ∧ ¬q.', 'So the floor of x over 2 and p and not q.'],
+    ['The estimate x̂ or β̂ or x̄, and f′(x).', 'The estimate x hat or beta hat or x bar, and f prime of x.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(say('Soit x ∈ S ici.', 'fr')).toEqual({ speech: 'Soit x in S ici.', english: [[1, 4]] })
+  expect(lit('If A∪B is')).toEqual(['If > If', 'eh > A∪B', 'union > A∪B', 'B > A∪B', 'is > is'])
+})
+
+test('a sign the voice says itself, or that joins nothing, is left as it is', () => {
+  for (const text of ['It is ≤ 5, ≥ 3 or ± 2.', 'At 20 °C, with H₂O and x₁.', 'The signs “∈” and “∪”.', '∘ One thing.', 'A · B · C', 'So ∞ or ≈ 3.', 'The △ and ▽ marks.', 'It is 5′ long.', 'In São Tomé, só ô.']) {
+    expect(said(text)).toEqual([text])
+  }
+})
+
+test('the commands of formulas are said, with or without their braces', () => {
+  for (const [tex, speech] of [
+    ['\\hat{y} = \\bar x + \\tilde\\beta_1', 'y hat equals x bar plus beta tilde 1'],
+    ['\\vec{v} \\cdot \\dot{x}', 'v vector times x dot'],
+    ['\\hat{\\mathbf{x}}_i^2', 'x hat i squared'],
+    ['\\binom{n}{k}', 'n choose k'],
+    ['\\frac12 x + \\frac1n + \\frac\\pi2', '1 over 2 x plus 1 over n plus pi over 2'],
+    ['\\sqrt2 + \\sqrt[3]{x}', 'the square root of 2 plus the cube root of x'],
+    ["\\sqrt[n]{x} + \\sqrt[4]{x}", "the n'th root of x plus the 4th root of x"],
+    ['x_{ij} + w_{ijk} + e^{ikx} + T_{in} + x_{min}', 'x i j plus w i j k plus e to the i k x plus T in plus x min'],
+    ['\\mathbf x \\in \\mathbb R', 'x in R'],
+    ['A \\rightarrow B \\Rightarrow C', 'eh to B implies C'],
+    ['\\theta \\leftarrow \\theta - \\eta \\nabla L', 'theta is set to theta minus eta the gradient of L'],
+    ['\\bigl( a \\bigr) \\lVert x \\rVert', 'eh the norm of x'],
+    ['\\langle x, y \\rangle \\propto \\ell', 'x, y is proportional to l'],
+    ['\\max_{x} f(x)', 'the max over x of f of x'],
+    ['\\prod_{i<j} (x_i - x_j)', 'the product over i is less than j of x i minus x j'],
+    ['\\lim_{x \\to 0} g', 'the limit as x to 0 of g'],
+    ['\\int_\\Omega f', 'the integral over capital omega of f'],
+    ["f'(x) + n!", 'f prime of x plus n factorial'],
+    ['\\frac{dy}{dx}', 'd y over d x'],
+    ['x^12 + x^{-1} + A^{-1}', 'x to the 12 plus x to the minus 1 plus eh to the minus 1'],
+    ['n(n-1)', 'n times n minus 1'],
+    ['x ∈ S ∪ T', 'x in S union T'],
+    ['\\lfloor x \\rfloor \\le 5\\%', 'the floor of x is at most 5%'],
+    ['\\|x\\|_2', 'the 2 norm of x'],
+    ['\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}', 'the matrix eh, b, c, d'],
+  ]) expect(sayMath(tex!)).toBe(speech)
+})
+
+test('a rate may have two slashes, and a count be by a measure', () => {
+  for (const [text, speech] of [
+    ['Give 5 mg/kg/day.', 'Give 5 mg per kg per day.'],
+    ['It is 120 tokens/s/user, and 2 m/s/s.', 'It is 120 tokens per second per user, and 2 m per second per second.'],
+    ['It makes 20 requests/s/host.', 'It makes 20 requests per second per host.'],
+    ['About 10⁶ cells/mL or 300 copies/mL.', 'About 10 to the 6 cells per mL or 300 copies per mL.'],
+    ['There are 90 people/km² and 8.3 J/(mol·K).', 'There are 90 people per square kilometer and 8.3 J per mol per K.'],
+    ['It is 40 km/h/s, or 9 W/(m²·K).', 'It is 40 kilometers per hour per second, or 9 W per square meter per K.'],
+    // Not two times in a row, nor Wi-Fi.
+    ['Pick 3 reports/day/week, or 802.11b/g.', 'Pick 3 reports day week, or 802.11b g.'],
+    ['It has 4 tools/call/result and 5 files/g.', 'It has 4 tools call result and 5 files g.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(sayable('Soit 5 mg/kg/jour.', 'fr')).toBe('Soit 5 mg par kg par jour.')
 })
 
 test('a division of maths is said, with what its brackets hold apart', () => {
@@ -379,7 +547,7 @@ test('a fraction, an exponent and an index are said whole', () => {
 test('no text makes the new rules slow', () => {
   const many = (unit: string) => unit.repeat(20_000 / unit.length)
   const began = performance.now()
-  for (const unit of ['1', '1,', '(a+', '(a', 'a/', '1/(', '√', '10⁻', '5 mg/', '{', '\\frac{', '^{', '_{a', '$a_', 'x²']) sayable(many(unit))
+  for (const unit of ['1', '1,', '(a+', '(a', 'a/', '1/(', '√', '10⁻', '5 mg/', '{', '\\frac{', '^{', '_{a', '$a_', 'x²', 'x^', 'ⁿ', '(a+b)/', '‖', '⌊', '∈', 'd/', '/s', 'src/a.ts:1']) sayable(many(unit))
   expect(performance.now() - began).toBeLessThan(5000)
 })
 

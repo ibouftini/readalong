@@ -248,7 +248,7 @@ test('a formula keeps its marks: they are not Markdown\'s', () => {
   expect(shown('**So $x_{i}$** and *$y_{j}$* end.')).toEqual([['So $x_{i}$', 'isBold'], [' and ', ''], ['$y_{j}$', 'isItalic'], [' end.', '']])
   expect(shown('Run `$a_b*$` or `$c_d*$` now.').map(([text]) => text)).toEqual(['Run ', '$a_b*$', ' or ', '$c_d*$', ' now.'])
   expect(shown('See [$x_1$ here](https://x.org/a_$b) now.')).toEqual([['See ', ''], ['$x_1$ here', 'isLink'], [' now.', '']])
-  expect(said('We get $\\sum_{j} w_j x_{ij}$, where $\\mathbf{w}_j$ is a weight.')).toEqual(['We get the sum of j w j x ij, where w j is a weight.'])
+  expect(said('We get $\\sum_{j} w_j x_{ij}$, where $\\mathbf{w}_j$ is a weight.')).toEqual(['We get the sum over j of w j x i j, where w j is a weight.'])
   expect(said('The norm $\\|x\\|$ and the set $\\{x_1, x_2\\}$.')).toEqual(['The norm the norm of x and the set x 1, x 2.'])
   expect(said('So $a*b*c$ works.')).toEqual(['So eh times b times c works.'])
   // One escaped for Markdown is given by Markdown.

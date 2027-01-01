@@ -117,7 +117,7 @@ function rates(per: string, named: Record<string, string>, perMeasure = per): Re
   const times = Object.entries(named).flatMap(([name, written]) => written.split(' ').map(unit => [unit, `${per}${name}`]))
   return Object.fromEntries([...MEASURES.map(unit => [unit, `${perMeasure}${unit}`]), ...times])
 }
-export const MEASURES = ['kg', 'g', 'mol', 'L', 'l', 'mL', 'ml', 'dL', 'dl']
+export const MEASURES = ['kg', 'g', 'mg', 'mol', 'L', 'l', 'mL', 'ml', 'dL', 'dl', 'µL', 'm', 'km', 'cm', 'mm', 'nm', 'K', 'J', 'Pa']
 
 /** A month's name in a date, from a year's twelve. */
 const month = (names: string, number: number) => names.split(' ')[number - 1]
@@ -175,7 +175,8 @@ const ENGLISH: Words = {
       second: 's sec second', minute: 'min minute', hour: 'h hr hour', day: 'day', week: 'wk week', month: 'mo month', year: 'yr year',
       request: 'req request', op: 'op', token: 'token', frame: 'frame', user: 'user', session: 'session', turn: 'turn',
     }),
-    'm²': 'per square meter', 'm³': 'per cubic meter',
+    'm²': 'per square meter', 'm³': 'per cubic meter', 'km²': 'per square kilometer', 'cm²': 'per square centimeter', 'cm³': 'per cubic centimeter',
+    'mm²': 'per square millimeter', 'mm³': 'per cubic millimeter', 's²': 'per second squared',
   },
   plural: /[^s]s$/,
   cues: { code: 'Code', in: 'of', run: ['A command to run', 'Commands to run'], table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
