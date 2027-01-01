@@ -19,7 +19,7 @@
 
 import { LONE_GREEK } from './language'
 import type { Spoken } from './language'
-import { cutAmount, WORDS } from './words'
+import { cutAmount, MEASURES, WORDS } from './words'
 import type { Scale, Words } from './words'
 
 /** File extensions read as "name dot extension". */
@@ -142,19 +142,64 @@ export function sayCode(code: string): string {
 }
 
 /**
+ * Inline maths between dollar signs: $ then no space ... no space then $. A command, a power or an
+ * index may stand against a word: "CO$_2$", "25$^\circ$C", "3$\times$4". Any other $ after a letter
+ * or a digit is an amount's ("R$ 5", "5$/an"), and one before a capital or after a slash is the
+ * shell's: "$HOME/$USER".
+ */
+const FORMULA = /\$(\\[A-Za-z]+)\$|\$(?=[\\^_{])([^$\n]*?[^$\s/:=])\$(?![\d{])|(?<![\p{L}\p{N}])\$(?=[^\s/])([^$\n]*?[^$\s/:=])\$(?![\dA-Z_{])/gu
+
+/** Words of a formula longer than a name: what is left of one that is none is the shell's or plain text. */
+const TEX_NAMED = /\\[A-Za-z]+|\{[^{}]*\}|(?<![A-Za-z])(?:log|exp|sin|cos|tan|max|min|arg|lim|det|mod|sup|inf|Var|Cov)(?![A-Za-z])/g
+
+/**
+ * A text with the inside of each formula blanked, its length kept: no mark in one is Markdown's,
+ * and no comma a pause. Only what is surely one: not "$a*$b", nor "$HOME and *then* $x".
+ */
+export function withoutMaths(text: string): string {
+  if (!text.includes('$')) return text
+  return text.replace(FORMULA, (found: string, ...rest: unknown[]) => {
+    const at = rest[3] as number
+    const tex = found.slice(1, -1)
+    const isAgainst = /^(?:[_^](?:\{[^{}]*\}|\w|\\[A-Za-z]+)|\\[A-Za-z]+)$/.test(tex)
+    // "\_" and "\\int" are written for Markdown, which gives the formula.
+    const isEscaped = /\\[_*]|(?<!\\)\\\\[A-Za-z]/.test(tex)
+    const isApart = !/[\p{L}\p{N}_\\$]/u.test(text.charAt(at - 1)) && !/[\p{L}\p{N}$]/u.test(text.charAt(at + found.length))
+    const isSure = isAgainst || (isApart && !isEscaped && /[A-Za-z\\]/.test(tex) && !/[`"';]|&&|\\$|[A-Za-z]{3}/.test(tex.replace(TEX_NAMED, ' ')))
+    return isSure ? `$${'x'.repeat(tex.length)}$` : found
+  })
+}
+
+/** What braces hold, with braces in it or not: "{a_{1}}". */
+const GROUP = String.raw`\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}`
+const FRACTION = new RegExp(String.raw`\\[dt]?frac${GROUP}${GROUP}`, 'g')
+const ROOT = new RegExp(String.raw`\\sqrt${GROUP}`, 'g')
+const SCRIPT = new RegExp(String.raw`[\^_](?:${GROUP}|(\\[A-Za-z]+|\w))`, 'g')
+
+/** A power or an index, and those in it: "e^{x_{1}}" as "e to the x 1". */
+const sayScript = (found: string, group?: string, one?: string): string =>
+  ` ${found.startsWith('^') ? 'to the ' : ''}${one ?? group?.replace(SCRIPT, sayScript)} `
+
+/**
  * Inline maths, `$...$`, as a lecturer would say it: simple formulas well, others plainly. In
  * English, in every sentence.
  */
 export function sayMath(tex: string): string {
-  let text = tex.replace(/\\(?:left|right|displaystyle|[,;:! ]|quad|qquad)/g, ' ')
+  let text = tex
+    // A row's end, and braces that are drawn; then a sign that Markdown, which is not read here, would free of its backslash.
+    .replace(/\\[\\{}]/g, ' ')
+    .replace(/\\(?=[*_#+\-.~<>()[\]])/g, '')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/\\(?:left|right|displaystyle|[,;:! ]|quad|qquad)/g, ' ')
   // Text-like wrappers keep their content: \mathrm{x}, \mathbf{x}, \text{x}, \operatorname{x}.
   text = text.replace(/\\(?:text|mathrm|mathbf|mathcal|mathbb|mathit|mathsf|boldsymbol|operatorname)\{([^{}]*)\}/g, ' $1 ')
-  // Innermost first, so a fraction in a root or a root in a fraction is read whole.
+  // Until none is left, so a fraction in a root or a root in a fraction is read whole.
   for (let before = ''; before !== text; ) {
     before = text
     text = text
-      .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 over $2 ')
-      .replace(/\\sqrt\{([^{}]*)\}/g, ' the square root of $1 ')
+      .replace(FRACTION, ' $1 over $2 ')
+      .replace(ROOT, ' the square root of $1 ')
   }
   text = text
     // What bars hold: a norm, an absolute value. A bar alone is "given", as in P(A|B), and so
@@ -163,20 +208,21 @@ export function sayMath(tex: string): string {
     .replace(/\|((?:[^|()[\]{}]|\([^|()]*\)|\[[^|[\]]*\]|\{[^|{}]*\})+)\|/g, ' the absolute value of $1 ')
     .replace(/\|+/g, ' given ')
     // A power of what brackets hold: without them, "a minus b squared" squares b alone.
-    .replace(/\)\s*\^\{?2\}?(?![\w{])/g, '), all squared ')
-    .replace(/\)\s*\^\{?3\}?(?![\w{])/g, '), all cubed ')
+    .replace(/\)\s*\^(?:\{2\}|2)(?![\w{])/g, '), all squared ')
+    .replace(/\)\s*\^(?:\{3\}|3)(?![\w{])/g, '), all cubed ')
     .replace(/\)\s*\^(?:\{([^{}]*)\}|(\\[A-Za-z]+|\w))/g, (_, group?: string, one?: string) => `), all to the ${group ?? one} `)
     // "2(x + 1)" is a product, "f_1(x)" a function's value.
     .replace(/(?<![\w.])(\d+(?:\.\d+)?)\s*\(/g, '$1 times (')
     .replace(/(_(?:\{[^{}]*\}|\\[A-Za-z]+|\w))\s*\(([^()]*)\)/g, '$1 of $2 ')
     .replace(/\\(sum|prod|int)_\{?([^{}^]*?)\}?\^\{?([^{}\s]*)\}?/g, (_, op: string, from: string, to: string) => ` the ${bigName(op)} from ${from} to ${to} of `)
-    .replace(/\\(sum|prod|int)\b/g, (_, op: string) => ` the ${bigName(op)} of `)
-    .replace(/\^\{?2\}?(?![\w{])/g, ' squared ')
-    .replace(/\^\{?3\}?(?![\w{])/g, ' cubed ')
+    // "\b" would not see the end of "\sum" before an index: "_" is a letter to it.
+    .replace(/\\(sum|prod|int)(?![A-Za-z])/g, (_, op: string) => ` the ${bigName(op)} of `)
+    .replace(/\^(?:\{2\}|2)(?![\w{])/g, ' squared ')
+    .replace(/\^(?:\{3\}|3)(?![\w{])/g, ' cubed ')
     .replace(/\^\{?\\top\}?/g, ' transpose ')
+    .replace(/\^\{?\*\}?/g, ' star ')
     .replace(/\^\{?\\circ(?![A-Za-z])\}?/g, ' degrees ')
-    .replace(/\^\{([^{}]*)\}|\^(\\[A-Za-z]+|\w)/g, (_, group?: string, one?: string) => ` to the ${group ?? one} `)
-    .replace(/_\{([^{}]*)\}|_(\\[A-Za-z]+|\w)/g, (_, group?: string, one?: string) => ` ${group ?? one} `)
+    .replace(SCRIPT, sayScript)
     .replace(/\\([A-Za-z]+)/g, (_, name: string) => ` ${TEX_WORDS[name] ?? name} `)
     .replace(/(?<![A-Za-z])([A-Za-z]+)\s*\(([^()]*)\)/g, (_, word: string, inside: string) => `${word} ${BEFORE_BRACKET.test(word) ? '' : 'of '}${inside} `)
     .replace(/<=|≤/g, ' is at most ')
@@ -381,7 +427,7 @@ export function markSecrets(text: string): string {
     isMadeUp(secret, ...(given === '=' ? [6, 1] as const : [length, figures] as const)) ? MARKS[kind].repeat(secret.length) : secret
   return text
     // A reply's own.
-    .replace(/[\ufdd0\ufdd1]/g, ' ')
+    .replace(/[\ufdd0-\ufddd]/g, ' ')
     .replace(PRIVATE_KEY, mark('key', 1, 0))
     .replace(KNOWN_KEY, mark('key', 12, 1))
     .replace(IN_ADDRESS, mark('password', 6, 1))
@@ -559,6 +605,105 @@ function isMaths(terms: string): boolean {
   return (terms.match(/[A-Za-z][A-Za-z0-9]*/g) ?? []).every(name => /^[A-Za-z]\d*$/.test(name))
 }
 
+/** A unit by its sign, which may come before "/kg" or "/request": mg, kJ, mmol, KiB, ns. Not with µ, which the voice says with its slash. */
+const UNIT_SIGN = /^(?:[kmnpcd]?(?:g|mol|J|L|l|W|Wh|m|s|cal|eV|U)|[KkMGTP]?i?(?:B|bit|b)|I?U|UI)$/
+/** What is counted by the request or by the user, and names cut short that take no s. Not "tools/call", nor "models/user". */
+const COUNTED = /^(?:tokens?|toks?|requests|reqs?|calls|messages|msgs?|events|errors|queries|allocs|ops?)$/
+/** What "per" may come before besides a measure or a time. */
+const COUNTED_BY = /^(?:request|req|op|token|frame|user|session|turn)$/
+
+const RATE_RULES = new Map<Spoken, RegExp>()
+
+/** A number, what it counts, and after a slash one of a language's `rates`: "120 tokens/s", "5 mg/kg", "10/min". */
+function rateRule(language: Spoken): RegExp {
+  let rule = RATE_RULES.get(language)
+  if (rule === undefined) {
+    const { rates, scales } = WORDS[language]
+    const by = Object.keys(rates).sort((a, b) => b.length - a.length).join('|')
+    rule = new RegExp(String.raw`(?<![\p{L}\p{N}_$/:.,])(\d[\d.,]*(?:[kKMB](?![\p{L}\p{M}])|\s(?:${Object.values(scales).flat().join('|')})(?=\s))?)(\s?)([\p{L}\p{M}]+|×)?\/(${by})(?![\p{L}\p{M}\p{N}_/(-]|\.[\p{L}\p{N}]|\s\d)`, 'gu')
+    RATE_RULES.set(language, rule)
+  }
+  return rule
+}
+
+/** Whether `what` is counted by `by`, so that the slash between them is "per". Not in "3 month/year fields", "2 max/min", "1 file/s". */
+function isRate(what: string | undefined, by: string, { plural, rates, units }: Words): boolean {
+  const isMeasure = MEASURES.includes(by) || /[²³]$/.test(by)
+  if (what === undefined) return !isMeasure && !COUNTED_BY.test(by)
+  if (units[`${what}/${by}`] !== undefined) return false
+  if (UNIT_SIGN.test(what) || units[what] !== undefined) return true
+  if (isMeasure) return false
+  if (COUNTED.test(what)) return true
+  return !COUNTED_BY.test(by) && (/^[x×]$/.test(what) || (plural.test(what) && rates[what] === undefined))
+}
+
+/** A number, or a name of one letter, a Greek one by its name: what a formula written without $ is surely made of. */
+const SIMPLE = String.raw`(?:\d+(?:\.\d+)?[a-z]?|[A-Za-z]\d?|${GREEK.join('|')})[²³]?`
+/** What brackets hold where they are surely maths: "(n + 1)", "(2n)". Not "(1)", "(auth)", "(a|b)", nor "(10-20)", a range. */
+const SUM = String.raw`\((?=[^()]*[A-Za-z+*×])(?:\d+[a-z]|${SIMPLE}(?:\s?[-+−*×]\s?${SIMPLE})+)\)`
+const SURE = String.raw`(?:${SUM}|√(?:[A-Za-z\d]+|${SUM})|∂[A-Za-z]*)`
+/** A division with maths on one side at least: "1/(n+1)", "sd/√n", "∂L/∂w". */
+const DIVISION = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_/.)√∂^$-])(?:(${SURE}|${SIMPLE}|[A-Za-z]+(?=\s?/\s?√))\s?/\s?(${SURE})|(${SURE})\s?/\s?(${SIMPLE}))(?![\p{L}\p{N}_/(^]|\.[\p{L}\p{N}])`,
+  'gu',
+)
+
+const RAISED_SIGNS = '⁰¹²³⁴⁵⁶⁷⁸⁹'
+const ofPower = (power: string) => (power === '2' ? 'squared' : power === '3' ? 'cubed' : `to the ${power.replace(/[-−⁻]/, 'minus ')}`)
+/** A power of ten, and the number it multiplies: "4×10⁻⁶", "10^-6". Not "1.10⁻⁶", which has two readings. */
+const TEN = /(?<![\p{L}\p{N}_^/]|\d[.,])(?:(\d+(?:[.,]\d+)*)\s?[×x*·⋅]\s?)?10(?:(⁻?[⁰¹²³⁴-⁹]+)|\^([-−]?\d+))(?![\p{L}\p{N}^/⁺⁻]|\.\d)/gu
+/**
+ * One letter or a number, squared or cubed in signs: "x²", "5³". A word's ², and a year's, is a
+ * note's; and C², L², H² and S² may be spaces, which are said "C two".
+ */
+const SQUARE = new RegExp(String.raw`(?<![\p{L}\p{N}_^/.,'’$€£#])(?!(?:19|20)\d\d[²³]|[CHLS][²³])(\d*[A-Za-z]|(?:${GREEK.join('|')}) ?|\d+(?:[.,]\d+)?)([²³])(?![\p{L}\p{N}^/⁺⁻])`, 'gu')
+
+/**
+ * Rates, divisions and powers written without $. Each only where its signs can mean nothing else;
+ * in any other text a slash, a ² and a ^ are left for the rules after these, and for the voice.
+ */
+function sayQuantities(text: string, language: Spoken, equation: (words: string) => string): string {
+  if (!/[/^⁰¹²³⁴-⁹]/.test(text)) return text
+  const w = WORDS[language]
+  const mathsOf = (side: string) => sayMath(side.replace(/√\(?([^()]*)\)?/, '\\sqrt{$1}').replace(/∂/, '\\partial ').replace(/−/g, '-'))
+  return (
+    text
+      // "9.8 m/s²": its unit is named below.
+      .replace(/(?<=\d\s?m\/s)²(?![\p{L}\p{N}/])/gu, language === 'en' ? ' squared' : '²')
+      .replace(rateRule(language), (rate: string, count: string, space: string, what: string | undefined, by: string) =>
+        isRate(what, by, w) ? `${count}${space}${what ?? ''} ${w.rates[by]}` : rate,
+      )
+      // What brackets hold is set apart by a pause: "1 over, n plus 1" is not "1 over n, plus 1".
+      .replace(DIVISION, (_, top?: string, under?: string, sum?: string, by?: string) => {
+        const [over, below] = [top ?? sum ?? '', under ?? by ?? '']
+        const pause = (side: string) => (side.startsWith('(') ? ',' : '')
+        return `${equation(`${mathsOf(over)}${pause(over)} over${pause(below)} ${mathsOf(below)}`)}${pause(below)}`
+      })
+      .replace(TEN, (_, count: string | undefined, raised: string | undefined, power: string | undefined) => {
+        const times = count === undefined ? '' : `${inMarksOf('en', count, false)} times `
+        return equation(`${times}10 ${ofPower(power ?? [...raised!].map(c => (c === '⁻' ? '-' : RAISED_SIGNS.indexOf(c))).join(''))}`)
+      })
+      .replace(SQUARE, (found: string, base: string, sign: string, at: number, whole: string) => {
+        const before = whole.slice(0, at)
+        // French says "x²" right by itself, but in the English of "O(n²)"; and after a number, or
+        // alone, m² is a unit in any language but English.
+        const isUnit = /^\d+[A-Za-z]$|^m$/.test(base) || (/^[a-z]$/i.test(base) && /\d\s?$/.test(before))
+        if (language === 'fr' ? !/\bO\([^()]*$/.test(before) : language !== 'en' && isUnit) return found
+        return equation(`${spellA(base.trim())} ${ofPower(sign === '²' ? '2' : '3')}`)
+      })
+  )
+}
+
+/** The signs those rules look for, and the first of the characters that stand for them, as MARKS do for a secret. */
+const QUANTITY_SIGNS = `/^${RAISED_SIGNS}`
+const FIRST_SIGN = 0xfdd2
+
+/** Code, in which "a/(b+c)" may be a pattern or a path, with the signs hidden that those rules would read. `say` puts them back. */
+export function shielded(code: string, language: Spoken): string {
+  if (sayQuantities(code, language, () => '') === code) return code
+  return code.replace(/[/^⁰¹²³⁴-⁹]/g, sign => String.fromCharCode(FIRST_SIGN + QUANTITY_SIGNS.indexOf(sign)))
+}
+
 const UNIT_RULES = new Map<Spoken, RegExp>()
 const UNIT_AFTER = new Map<Spoken, RegExp>()
 
@@ -602,17 +747,16 @@ export function say(text: string, language: Spoken = 'en', held: string[] = [], 
     .replace(/\p{Extended_Pictographic}️?/gu, ' ')
     // "p < .05": the voice does not say a point with no figure before it.
     .replace(/(?<=^|[\s(=<>≤≥≈~±+–-])\.(?=\d+(?![\p{L}\p{N}_]|\.\d))/gu, '0.')
-    // Inline maths, before anything else reads its marks: $ then no space ... no space then $. A
-    // command, a power or an index may stand against a word: "CO$_2$", "25$^\circ$C", "3$\times$4".
-    // Any other $ after a letter or a digit is an amount's ("R$ 5", "5$/an"), and one before a
-    // capital or after a slash is the shell's: "$HOME/$USER".
-    .replace(/\$(\\[A-Za-z]+)\$|\$(?=[\\^_{])([^$\n]*?[^$\s/:=])\$(?![\d{])|(?<![\p{L}\p{N}])\$(?=[^\s/])([^$\n]*?[^$\s/:=])\$(?![\dA-Z_{])/gu, (_, command?: string, against?: string, apart?: string) =>
+    // Inline maths, before anything else reads its marks.
+    .replace(FORMULA, (_, command?: string, against?: string, apart?: string) =>
       ` ${equation(sayMath(command ?? against ?? apart ?? ''))} `,
     )
     // "3 × $450": a product, not the two sides of a screen.
     .replace(/(\d)\s*[x×]\s*(?=(?:US|R)?\$\s?\d)|(\$\s?\d[\d.,]*)\s*[x×]\s*(?=\d)/g, (_, count?: string, price?: string) => `${count ?? price} ${w.times} `)
     .replace(moneyRule(language), (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
     .replace(SIGN_LAST, (...found: unknown[]) => sayMoney(language, found[found.length - 1] as Money))
+  said = sayQuantities(said, language, equation)
+    .replace(/[\ufdd2-\ufddd]/g, sign => QUANTITY_SIGNS.charAt(sign.charCodeAt(0) - FIRST_SIGN))
     .replace(/(?<![\w/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\w/])/g, (date: string, first: string, second: string, year: string, at: number, whole: string) =>
       sayDate(first, second, year, whole.slice(0, at), language) ?? date,
     )

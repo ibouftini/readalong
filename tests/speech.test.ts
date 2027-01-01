@@ -249,6 +249,140 @@ test('powers, unknowns and decimals written without $', () => {
   expect(sayable('Here p < .001 and it is .5 wide, in a .3dm file.')).toBe('Here p is less than 0.001 and it is 0.5 wide, in a .3dm file.')
 })
 
+test('a slash after a count and before a unit of time is said "per"', () => {
+  for (const [text, speech] of [
+    ['It runs at 120 tokens/s.', 'It runs at 120 tokens per second.'],
+    ['It copies 450 MB/s, or 10-20 MB/s.', 'It copies 450 megabytes per second, or 10 to 20 megabytes per second.'],
+    ['It took 500 requests/min and 300 req/s.', 'It took 500 requests per minute and 300 req per second.'],
+    ['That is ~550M tokens/day, 5 million tokens/day, 3x/day or 12 points/week.', 'That is about 550M tokens per day, 5 million tokens per day, 3 times per day or 12 points per week.'],
+    ['It writes 1/s, and ~0.38 s/s user.', 'It writes 1 per second, and about 0.38 seconds per second user.'],
+    ['It costs €5/month.', 'It costs €5 per month.'],
+    // What a benchmark counts by.
+    ['It takes 120 ns/op, 512 B/op and 10 ms/request.', 'It takes 120 ns per op, 512 B per op and 10 milliseconds per request.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(lit('It runs at 120 tokens/s now')).toEqual([
+    'It > It', 'runs > runs', 'at > at', '120 > 120', 'tokens > tokens/s', 'per > tokens/s', 'second > tokens/s', 'now > now',
+  ])
+})
+
+test('a slash between two measures is said "per"', () => {
+  for (const [text, speech] of [
+    ['Give 5 mg/kg.', 'Give 5 mg per kg.'],
+    ['It is 82.3 kJ/mol, 5 mmol/L and 10 ng/mL.', 'It is 82.3 kJ per mol, 5 mmol per L and 10 ng per mL.'],
+    ['It is 25 kg/m² at 9.8 m/s².', 'It is 25 kg per square meter at 9.8 meters per second squared.'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('"per" is said in the words of each language', () => {
+  expect(sayable('Soit 450 Mo/s, 3 fois/jour, 10/min et 5 mg/kg.', 'fr')).toBe('Soit 450 méga-octets par seconde, 3 fois par jour, 10 par minute et 5 mg par kg.')
+  expect(sayable('Son 450 MB/s, 20 solicitudes/min y 5 mg/kg.', 'es')).toBe('Son 450 megabytes por segundo, 20 solicitudes por minuto y 5 mg por kg.')
+  // Italian joins it to the article of what follows.
+  expect(sayable('Sono 450 MB/s, 20 richieste/h, 3 volte/settimana e 5 mg/kg.', 'it')).toBe("Sono 450 megabyte al secondo, 20 richieste all'ora, 3 volte alla settimana e 5 mg per kg.")
+  expect(sayable('São 450 MB/s, 20 pedidos/dia e 5 mg/kg.', 'pt')).toBe('São 450 megabytes por segundo, 20 pedidos por dia e 5 mg por kg.')
+  expect(sayable('Das sind 450 MB/s, 20 Anfragen/Tag und 5 mg/kg.', 'de')).toBe('Das sind 450 Megabyte pro Sekunde, 20 Anfragen pro Tag und 5 mg pro kg.')
+  expect(sayable('Dat is 450 MB/s, 20 verzoeken/uur en 5 mg/kg.', 'nl')).toBe('Dat is 450 megabyte per seconde, 20 verzoeken per uur en 5 mg per kg.')
+  expect(sayable('यह 450 MB/s है।', 'hi')).toBe('यह 450 megabytes per second है।')
+  // A unit with a name of its own keeps it, and a word of another language stays as it was.
+  expect(sayable('Va a 50 km/h.', 'it')).toBe('Va a 50 chilometri orari.')
+  expect(sayable('Soit 120 tokens/day.', 'fr')).toBe('Soit 120 tokens day.')
+})
+
+test('a slash that may be anything else than "per" is said as before', () => {
+  for (const [text, speech] of [
+    ['It took 8 write/execution actions, and 3 read/write calls.', 'It took 8 write execution actions, and 3 read write calls.'],
+    ['Open 24/7, 1/2 done, 12/14 tests pass.', 'Open 24/7, 1/2 done, 12/14 tests pass.'],
+    ['TCP/IP and/or 2 TCP/UDP ports.', 'TCP IP and or 2 TCP UDP ports.'],
+    ['Pick 3 day/week/month views, 2 max/min values or 3 month/year fields.', 'Pick 3 day week month views, 2 max min values or 3 month year fields.'],
+    // "file/s" is one file or several, and "tools/call" a name.
+    ['It found 3 error/s and 5 tools/call messages.', 'It found 3 error s and 5 tools call messages.'],
+    ['See 2 reports/week.md, v2/day and 4 users/day-view.', 'See 2 week dot md, v2 day and 4 users day-view.'],
+    ['Set it at 23:00 America/Denver.', 'Set it at 23:00 America Denver.'],
+    ['It moves at 0.5 µm/s, or 50 km/h, or 9 m/s.', 'It moves at 0.5 µm/s, or 50 kilometers per hour, or 9 meters per second.'],
+    ['Use tokens/s, not words/min.', 'Uze tokens s, not words min.'],
+    ['Pay $5/month or $5/user/month.', 'Pay 5 dollars per month or 5 dollars per user per month.'],
+    // Code is said as it is written.
+    ['It prints `120 tokens/s` and `5 mg/kg`.', 'It prints 120 tokens s and 5 mg kg.'],
+    ['Il affiche toujours `120 tokens/s` dans la console.', 'Il affiche toujours 120 tokens s dans la console.'],
+  ]) expect(said(text!)).toEqual([speech])
+  for (const language of ['en', 'fr', 'es', 'it', 'pt', 'hi', 'de', 'nl'] as const) {
+    expect(sayable('24/7, 1/2, 12/14, v2.1/3, TCP/IP.', language)).toBe('24/7, 1/2, 12/14, v2.1 3, TCP IP.')
+  }
+})
+
+test('a power of ten in signs is said, its exponent with it', () => {
+  for (const [text, speech] of [
+    ['It is 10⁻⁶ or 10^-6.', 'It is 10 to the minus 6 or 10 to the minus 6.'],
+    ['About 4×10⁻⁶ of them, or 1.5 x 10^-12.', 'About 4 times 10 to the minus 6 of them, or 1.5 times 10 to the minus 12.'],
+    ['Here p < 10⁻¹¹, over 3·10⁸ rows.', 'Here p < 10 to the minus 11, over 3 times 10 to the 8 rows.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(say('Soit 1,5×10⁻⁶ en tout.', 'fr')).toEqual({ speech: 'Soit 1.5 times 10 to the minus 6 en tout.', english: [[1, 8]] })
+  expect(lit('About 4×10⁻⁶ now')).toEqual(['About > About', ...['4', 'times', '10', 'to', 'the', 'minus', '6'].map(word => `${word} > 4×10⁻⁶`), 'now > now'])
+})
+
+test('a letter or a number with ² or ³ is squared or cubed', () => {
+  for (const [text, speech] of [
+    ['So x² + y² = z².', 'So x squared + y squared = z squared.'],
+    ['Here 2x² and 5³, with R²=0.9.', 'Here 2x squared and 5 cubed, with R squared=0.9.'],
+    ['It is a², or χ² in σ².', 'It is eh squared, or chi squared in sigma squared.'],
+    ['It runs in O(n²).', 'It runs in big O of n squared.'],
+    ['It is 5 m² wide.', 'It is 5 m squared wide.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(say('Es ist x² hier.', 'de')).toEqual({ speech: 'Es ist x squared hier.', english: [[2, 4]] })
+  // In French the voice says it right by itself, "x puissance deux"; and a unit is no equation.
+  expect(sayable('On a x² et 5 m² ici.', 'fr')).toBe('On a x² et 5 m² ici.')
+  expect(sayable('En O(n²) ici.', 'fr')).toBe('En big O of n squared ici.')
+  expect(sayable('Son 5 m² o 20 € por m².', 'es')).toBe('Son 5 m² o 20 € por m².')
+})
+
+test('a footnote mark, and a power that is not sure, are left as they are', () => {
+  for (const text of [
+    'See the note² here.', 'In 2023² it was, as the API³ says.', 'It costs $500² now.', 'It is mc² or xᵢ² or x²y.', 'The isotope ¹³C and Fe²⁺.', 'The space L² or C² here.',
+    'It is 1.10⁻⁶ or 10⁻⁶/s.', 'It is 2^n, e^x and a 10^6.5 in all.', 'It is `x²`, `10¹²` and `10^-6` in code.', 'It is km² and r²/h.',
+  ]) expect(said(text)).toEqual([text.replace(/`/g, '')])
+  expect(said('The regex `^10^-6$` is code.')).toEqual(['The regex ^10^-6$ is code.'])
+})
+
+test('a division of maths is said, with what its brackets hold apart', () => {
+  for (const [text, speech] of [
+    ['Take 1/(n+1) of it.', 'Take 1 over, n plus 1, of it.'],
+    ['It is (a+b)/2.', 'It is eh plus b, over 2.'],
+    ['It is (n-1)/n, or (x + y)/(2n).', 'It is n minus 1, over n, or x plus y, over, 2n.'],
+    ['The error is sd/√n here.', 'The error is sd over the square root of n here.'],
+    ['Set ∂L/∂w = 0.', 'Set partial L over partial w = 0.'],
+    // No "over" for a range.
+    ['Rows (10-20)/5 of 1/(n-1).', 'Rows, 10 to 20,5 of 1 over, n minus 1.'],
+    ['So x = 1 / (n + 1).', 'So x = 1 over, n plus 1.'],
+    ['It is α/(α+β).', 'It is alpha over, alpha plus beta.'],
+  ]) expect(said(text!)).toEqual([speech])
+  expect(say("L'erreur est σ/√n ici.".replace('σ', 'sigma'), 'fr')).toEqual({ speech: "L'erreur est sigma over the square root of n ici.", english: [[2, 9]] })
+})
+
+test('a slash beside a bracket that is not maths is said as before', () => {
+  for (const [text, speech] of [
+    ['Points (1)/(2) and (4) settle it.', 'Points, 1,(2) and, 4, settle it.'],
+    ['It is in app/(auth)/login now.', 'It is in app(auth)login now.'],
+    ['Use and/(or) here, or src/(a|b) there.', 'Use and(or) here, or src(a|b) there.'],
+    ['It matches `1/(n+1)` and `sd/√n` in code.', 'It matches 1(n+1) and sd√n in code.'],
+  ]) expect(said(text!)).toEqual([speech])
+})
+
+test('a fraction, an exponent and an index are said whole', () => {
+  expect(said('It is $\\lambda^{3/4}$ here.')).toEqual(['It is lambda to the 3 over 4 here.'])
+  expect(sayMath('x^{2/3} + (x+1)^{3/4}')).toBe('x to the 2 over 3 plus x plus 1, all to the 3 over 4')
+  expect(sayMath('\\frac{a_{1}}{b}')).toBe('eh 1 over b')
+  expect(sayMath('\\frac{x_{n+1}}{\\sqrt{y_{1}}}')).toBe('x n plus 1 over the square root of y 1')
+  expect(sayMath('e^{x_{1}}')).toBe('e to the x 1')
+  expect(sayMath('x^* + 1')).toBe('x star plus 1')
+  expect(sayMath('x^{2} + y^3')).toBe('x squared plus y cubed')
+})
+
+test('no text makes the new rules slow', () => {
+  const many = (unit: string) => unit.repeat(20_000 / unit.length)
+  const began = performance.now()
+  for (const unit of ['1', '1,', '(a+', '(a', 'a/', '1/(', '√', '10⁻', '5 mg/', '{', '\\frac{', '^{', '_{a', '$a_', 'x²']) sayable(many(unit))
+  expect(performance.now() - began).toBeLessThan(5000)
+})
+
 test('two files of one name in a reply are said with their folder, wherever each is named', () => {
   expect(said('The bug is in src/web/index.ts, not in src/api/index.ts.')).toEqual(['The bug is in web index dot ts, not in api index dot ts.'])
   expect(said('- `src/web/index.ts`: fixed\n- `src/api/index.ts:42`: not yet')).toEqual([

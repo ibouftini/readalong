@@ -57,6 +57,13 @@ export type Words = {
   of: string
   /** Between an amount and what it is for: "$5/month", "5 dollars per month". */
   per: string
+  /**
+   * What a count may be by, after a slash, as it is written and as it is said with its "per":
+   * "120 tokens/s". One whose form is not sure is left out, and its text is said as it stands.
+   */
+  rates: Readonly<Record<string, string>>
+  /** The ends of a word for several things, which may come before such a slash: "tokens", "requests". */
+  plural: RegExp
   /** What is said for the parts of a reply that are drawn and not read. */
   cues: Cues
   /** What ✅, ❌ and ⚠️ are called. */
@@ -104,6 +111,13 @@ function amountOf(written: string): number {
 function units(named: Record<string, string>, same: readonly string[] = ['hertz', 'kilohertz', 'megahertz', 'gigahertz']): Record<string, Unit> {
   return Object.fromEntries(Object.entries(named).map(([unit, name]) => [unit, [name, same.includes(name.toLowerCase()) ? name : `${name}s`] as const]))
 }
+
+/** A language's `rates`: each name of `named` by the ways it is written, and the measures written alike everywhere, "5 mg/kg". */
+function rates(per: string, named: Record<string, string>, perMeasure = per): Record<string, string> {
+  const times = Object.entries(named).flatMap(([name, written]) => written.split(' ').map(unit => [unit, `${per}${name}`]))
+  return Object.fromEntries([...MEASURES.map(unit => [unit, `${perMeasure}${unit}`]), ...times])
+}
+export const MEASURES = ['kg', 'g', 'mol', 'L', 'l', 'mL', 'ml', 'dL', 'dl']
 
 /** A month's name in a date, from a year's twelve. */
 const month = (names: string, number: number) => names.split(' ')[number - 1]
@@ -156,6 +170,14 @@ const ENGLISH: Words = {
   scales: { K: ['thousand', 'thousand'], M: ['million', 'million'], B: ['billion', 'billion'], T: ['trillion', 'trillion'] },
   of: '',
   per: 'per',
+  rates: {
+    ...rates('per ', {
+      second: 's sec second', minute: 'min minute', hour: 'h hr hour', day: 'day', week: 'wk week', month: 'mo month', year: 'yr year',
+      request: 'req request', op: 'op', token: 'token', frame: 'frame', user: 'user', session: 'session', turn: 'turn',
+    }),
+    'm²': 'per square meter', 'm³': 'per cubic meter',
+  },
+  plural: /[^s]s$/,
   cues: { code: 'Code', in: 'of', run: ['A command to run', 'Commands to run'], table: 'Table', row: ['row', 'rows'], formula: 'Formula', link: 'link', image: 'image', done: 'Done', todo: 'To do' },
   signs: { check: 'check', cross: 'cross', warning: 'warning' },
   keys: ['Command', 'Option', 'Control', 'Shift', 'Return'],
@@ -245,6 +267,11 @@ const FRENCH: Words = {
   scales: { K: ['mille', 'mille'], M: ['million', 'millions'], B: ['milliard', 'milliards'], T: ['billion', 'billions'] },
   of: 'de',
   per: 'par',
+  rates: {
+    ...rates('par ', { seconde: 's sec seconde', minute: 'min minute', heure: 'h heure', jour: 'j jour', semaine: 'semaine', mois: 'mois', an: 'an' }),
+    'm²': 'par mètre carré', 'm³': 'par mètre cube',
+  },
+  plural: /[^s]s$/,
   cues: { code: 'Code', in: 'de', run: ['Une commande à lancer', 'Commandes à lancer'], table: 'Tableau', row: ['ligne', 'lignes'], formula: 'Formule', link: 'lien', image: 'image', done: 'Fait', todo: 'À faire' },
   signs: { check: 'coche', cross: 'croix', warning: 'attention' },
   keys: ['Commande', 'Option', 'Contrôle', 'Majuscule', 'Entrée'],
@@ -298,6 +325,11 @@ const SPANISH: Words = {
   scales: { K: ['mil', 'mil'], M: ['millón', 'millones'], B: ['mil millones', 'mil millones'], T: ['billón', 'billones'] },
   of: 'de',
   per: 'por',
+  rates: {
+    ...rates('por ', { segundo: 's seg segundo', minuto: 'min minuto', hora: 'h hora', 'día': 'día', semana: 'semana', mes: 'mes', 'año': 'año' }),
+    'm²': 'por metro cuadrado', 'm³': 'por metro cúbico',
+  },
+  plural: /[^s]s$/,
   cues: { code: 'Código', in: 'de', run: ['Un comando para ejecutar', 'Comandos para ejecutar'], table: 'Tabla', row: ['fila', 'filas'], formula: 'Fórmula', link: 'enlace', image: 'imagen', done: 'Hecho', todo: 'Pendiente' },
   signs: { check: 'check', cross: 'cruz', warning: 'atención' },
   keys: ['Comando', 'Opción', 'Control', 'Mayúsculas', 'Intro'],
@@ -348,6 +380,11 @@ const ITALIAN: Words = {
   scales: { K: ['mille', 'mila'], M: ['milione', 'milioni'], B: ['miliardo', 'miliardi'], T: ['bilione', 'bilioni'] },
   of: 'di',
   per: 'al',
+  rates: {
+    ...rates('', { 'al secondo': 's sec secondo', 'al minuto': 'min minuto', "all'ora": 'h ora', 'al giorno': 'giorno', 'alla settimana': 'settimana', 'al mese': 'mese', "all'anno": 'anno' }, 'per '),
+    'm²': 'al metro quadrato', 'm³': 'al metro cubo',
+  },
+  plural: /[ei]$|^(?:token|file|commit|frame|volta)$/,
   cues: { code: 'Codice', in: 'di', run: ['Un comando da eseguire', 'Comandi da eseguire'], table: 'Tabella', row: ['riga', 'righe'], formula: 'Formula', link: 'link', image: 'immagine', done: 'Fatto', todo: 'Da fare' },
   signs: { check: 'spunta', cross: 'croce', warning: 'attenzione' },
   keys: ['Comando', 'Opzione', 'Controllo', 'Maiuscole', 'Invio'],
@@ -401,6 +438,11 @@ const PORTUGUESE: Words = {
   scales: { K: ['mil', 'mil'], M: ['milhão', 'milhões'], B: ['bilhão', 'bilhões'], T: ['trilhão', 'trilhões'] },
   of: 'de',
   per: 'por',
+  rates: {
+    ...rates('por ', { segundo: 's seg segundo', minuto: 'min minuto', hora: 'h hora', dia: 'dia', semana: 'semana', 'mês': 'mês', ano: 'ano' }),
+    'm²': 'por metro quadrado', 'm³': 'por metro cúbico',
+  },
+  plural: /[^s]s$/,
   cues: { code: 'Código', in: 'de', run: ['Um comando para executar', 'Comandos para executar'], table: 'Tabela', row: ['linha', 'linhas'], formula: 'Fórmula', link: 'link', image: 'imagem', done: 'Feito', todo: 'A fazer' },
   signs: { check: 'visto', cross: 'xis', warning: 'atenção' },
   keys: ['Comando', 'Option', 'Control', 'Shift', 'Enter'],
@@ -472,6 +514,11 @@ const GERMAN: Words = {
   scales: { K: ['tausend', 'tausend'], M: ['Million', 'Millionen'], B: ['Milliarde', 'Milliarden'], T: ['Billion', 'Billionen'] },
   of: '',
   per: 'pro',
+  rates: {
+    ...rates('pro ', { Sekunde: 's Sekunde', Minute: 'min Minute', Stunde: 'h Stunde', Tag: 'Tag', Woche: 'Woche', Monat: 'Monat', Jahr: 'Jahr' }),
+    'm²': 'pro Quadratmeter', 'm³': 'pro Kubikmeter',
+  },
+  plural: /(?:[^s]s|e|en|er|mal|token)$/i,
   cues: { code: 'Code', in: '', run: ['Ein Befehl zum Ausführen', 'Befehle zum Ausführen'], table: 'Tabelle', row: ['Zeile', 'Zeilen'], formula: 'Formel', link: 'Link', image: 'Bild', done: 'Erledigt', todo: 'Offen' },
   signs: { check: 'Häkchen', cross: 'Kreuz', warning: 'Achtung' },
   keys: ['Command', 'Option', 'Control', 'Shift', 'Enter'],
@@ -529,6 +576,11 @@ const DUTCH: Words = {
   scales: { K: ['duizend', 'duizend'], M: ['miljoen', 'miljoen'], B: ['miljard', 'miljard'], T: ['biljoen', 'biljoen'] },
   of: '',
   per: 'per',
+  rates: {
+    ...rates('per ', { seconde: 's seconde', minuut: 'min minuut', uur: 'u uur', dag: 'dag', week: 'week', maand: 'maand', jaar: 'jaar' }),
+    'm²': 'per vierkante meter', 'm³': 'per kubieke meter',
+  },
+  plural: /(?:[^s]s|en|keer)$/,
   cues: { code: 'Code', in: '', run: ['Een opdracht om uit te voeren', 'Opdrachten om uit te voeren'], table: 'Tabel', row: ['rij', 'rijen'], formula: 'Formule', link: 'link', image: 'afbeelding', done: 'Klaar', todo: 'Te doen' },
   signs: { check: 'vinkje', cross: 'kruisje', warning: 'let op' },
   keys: ['Command', 'Option', 'Control', 'Shift', 'Enter'],

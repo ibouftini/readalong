@@ -239,6 +239,43 @@ test('each spoken word lights the word it is shown as, without the marks around 
   expect(lights('One here. Two there.', 1)).toEqual(['Two', 'there'])
 })
 
+test('a formula keeps its marks: they are not Markdown\'s', () => {
+  const shown = (markdown: string) => parse(markdown).blocks[0]!.runs.map(r => [r.text, Object.keys(r.style).join(',')])
+  for (const text of ['The sum $x_{i}$ and $y_{j}$ here.', 'So $a*b*c$ works.', 'The norm $\\|x\\|$ is small.', 'Let $x<b$ and $c>d$ be.', 'Some H$_{2}$O and H$_{2}$O.']) {
+    expect(shown(text)).toEqual([[text, '']])
+  }
+  // Markdown around one still works, and code, escapes and addresses win over it.
+  expect(shown('**So $x_{i}$** and *$y_{j}$* end.')).toEqual([['So $x_{i}$', 'isBold'], [' and ', ''], ['$y_{j}$', 'isItalic'], [' end.', '']])
+  expect(shown('Run `$a_b*$` or `$c_d*$` now.').map(([text]) => text)).toEqual(['Run ', '$a_b*$', ' or ', '$c_d*$', ' now.'])
+  expect(shown('See [$x_1$ here](https://x.org/a_$b) now.')).toEqual([['See ', ''], ['$x_1$ here', 'isLink'], [' now.', '']])
+  expect(said('We get $\\sum_{j} w_j x_{ij}$, where $\\mathbf{w}_j$ is a weight.')).toEqual(['We get the sum of j w j x ij, where w j is a weight.'])
+  expect(said('The norm $\\|x\\|$ and the set $\\{x_1, x_2\\}$.')).toEqual(['The norm the norm of x and the set x 1, x 2.'])
+  expect(said('So $a*b*c$ works.')).toEqual(['So eh times b times c works.'])
+  // One escaped for Markdown is given by Markdown.
+  expect(said('So $J\\_T = \\\\int\\_0^T w$ here.')).toEqual(['So J T equals the integral from 0 to T of w here.'])
+  // The sentence and the words lit are those of the text that is drawn.
+  expect(lights('So $x_{i} + 1$ is *very* big.')).toEqual(['So', 'x_{i', 'x_{i', '+', '1', 'is', 'very', 'big'])
+})
+
+test('a sentence is not cut inside a formula', () => {
+  const formula = '$f(x, y) = \\mathrm{softmax}(x, y), \\quad x > 0, \\quad y > 0! \\quad z_{i}$'
+  const long = `For every step of the run, and for every model that we have tried in this project so far, ${formula}, which holds for all of them and for all of the others too.`
+  expect(splitSentences(long).map(([a, b]) => long.slice(a, b)).every(part => (part.match(/\$/g) ?? []).length % 2 === 0)).toBe(true)
+  const { blocks, sentences } = parse(`It works. ${long}`)
+  const text = blocks[0]!.runs.map(r => r.text).join('')
+  expect(sentences.map(s => text.slice(s.start, s.end)).join(' ')).toBe(text)
+  expect(sentences.every(s => !/[\\$]/.test(s.speech))).toBe(true)
+})
+
+test('money and the shell\'s $ are not formulas, and the Markdown between them is read', () => {
+  const text = (markdown: string) => parse(markdown).blocks[0]!.runs.map(r => r.text).join('')
+  expect(text('It costs $5, *not* $6, and **$7** or _$8_.')).toBe('It costs $5, not $6, and $7 or $8.')
+  expect(text('Set $HOME_DIR, *then* $PATH_TWO and $a*$b*$c.')).toBe('Set $HOME_DIR, then $PATH_TWO and $a$b$c.')
+  expect(text('It is ~$5 *(was $9)* or ($3 + *$4*).')).toBe('It is ~$5 (was $9) or ($3 + $4).')
+  expect(text('Use "$HOME/*.ts" and "$TMP"/*.js.')).toBe('Use "$HOME/.ts" and "$TMP"/.js.')
+  expect(text('It is \\$x_{i} or _y_\\$ here.')).toBe('It is $x_{i} or y$ here.')
+})
+
 test('each sentence is read in its own language, the reply\'s to begin with', () => {
   const languages = (markdown: string, voice?: 'own') => parse(markdown, voice).sentences.map(s => `${s.language}: ${s.speech}`)
   const mixed = 'Here is the translation you asked for.\n\n> Bonjour à tous. Nous avons corrigé le problème et les tests passent.\n\n- Parfait.\n- Les fichiers sont prêts.\n\nLet me know if you want anything changed.'

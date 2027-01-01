@@ -9,7 +9,7 @@
 
 import { clausesIn, isSpoken, labelIn, labelledIn, languageOf, LONE_GREEK, QUOTED, spokenIn, UNREAD } from './language'
 import type { Spoken } from './language'
-import { codeIn, hold, isFileLike, KEY_SIGNS, markSecrets, nameGreek, say, sayable, sayCode, sayOptions, twinsOf } from './speech'
+import { codeIn, hold, isFileLike, KEY_SIGNS, markSecrets, nameGreek, say, sayable, sayCode, sayOptions, shielded, twinsOf, withoutMaths } from './speech'
 import type { CodeIn, Twins } from './speech'
 import { MONTH_AFTER_DAY, WORDS } from './words'
 
@@ -283,8 +283,12 @@ const INLINE = new RegExp(
   'gu',
 )
 
-/** A block's inline Markdown as styled runs of plain text; whitespace collapsed outside code, a line break kept as one, as replies show it. */
-export function inline(source: string, style: Style = {}): Run[] {
+/**
+ * A block's inline Markdown as styled runs of plain text; whitespace collapsed outside code, a line
+ * break kept as one, as replies show it. Its marks are looked for in `marked`, the source with its
+ * formulas blanked, and the text is taken from the source: a formula is drawn as it is written.
+ */
+export function inline(source: string, style: Style = {}, marked = withoutMaths(source)): Run[] {
   const runs: Run[] = []
   const push = (text: string, runStyle: Style, isSilent = false) => {
     if (text === '') return
@@ -292,21 +296,24 @@ export function inline(source: string, style: Style = {}): Run[] {
   }
   const plain = (text: string) => push(text.replace(/\s+/g, space => (space.includes('\n') ? '\n' : ' ')), style)
   let last = 0
-  for (const m of source.matchAll(INLINE)) {
+  for (const m of marked.matchAll(INLINE)) {
     const g = m.groups ?? {}
     const at = m.index ?? last
+    /** A group of the match that begins `lead` characters into it, as the source has it. */
+    const text = (group: string, lead: number) => source.slice(at + lead, at + lead + group.length)
+    const styled = (group: string, lead: number, by: Style) => runs.push(...inline(text(group, lead), { ...style, ...by }, group))
     plain(source.slice(last, at))
     last = at + m[0].length
     if (g.escaped !== undefined) push(g.escaped, style)
-    else if (g.code !== undefined) push(g.code.replace(/\n/g, ' ').replace(/^ (.*) $/s, '$1'), { ...style, isCode: true })
-    else if (g.alt !== undefined) push(g.alt, style, true)
-    else if (g.label !== undefined) runs.push(...inline(g.label, { ...style, isLink: true }))
-    else if (g.autolink !== undefined) push(g.autolink, { ...style, isLink: true }, true)
-    else if (g.url !== undefined) push(g.url, { ...style, isLink: true }, true)
-    else if (g.bold !== undefined) runs.push(...inline(g.bold, { ...style, isBold: true }))
-    else if (g.struck !== undefined) runs.push(...inline(g.struck, { ...style, isStruck: true }))
-    else if (g.em !== undefined) runs.push(...inline(g.em, { ...style, isItalic: true }))
-    else if (g.under !== undefined) runs.push(...inline(g.under, { ...style, isItalic: true }))
+    else if (g.code !== undefined) push(text(g.code, g.ticks!.length).replace(/\n/g, ' ').replace(/^ (.*) $/s, '$1'), { ...style, isCode: true })
+    else if (g.alt !== undefined) push(text(g.alt, 2), style, true)
+    else if (g.label !== undefined) styled(g.label, 1, { isLink: true })
+    else if (g.autolink !== undefined) push(text(g.autolink, 1), { ...style, isLink: true }, true)
+    else if (g.url !== undefined) push(text(g.url, 0), { ...style, isLink: true }, true)
+    else if (g.bold !== undefined) styled(g.bold, 2, { isBold: true })
+    else if (g.struck !== undefined) styled(g.struck, 2, { isStruck: true })
+    else if (g.em !== undefined) styled(g.em, 1, { isItalic: true })
+    else if (g.under !== undefined) styled(g.under, 1, { isItalic: true })
     // An HTML tag draws nothing and is not read.
   }
   plain(source.slice(last))
@@ -346,8 +353,9 @@ const PAGE = /(?<![\p{L}.])S\.$/u
 const INITIALS = /(?:^|[\s("“])(?:\p{Lu}\.){2,}$/u
 const OPENER = /^(?:The|This|That|These|Those|It|Its|He|She|We|They|You|I|In|On|At|If|But|And|So|A|An|For|As|When|However|There|Here|No|Yes)(?!\p{L})/u
 
-/** Sentence ranges of a plain text: [start, end) pairs, trimmed of their spaces. */
-export function splitSentences(text: string): Array<[number, number]> {
+/** Sentence ranges of a plain text: [start, end) pairs, trimmed of their spaces. None begins or ends within a formula. */
+export function splitSentences(source: string): Array<[number, number]> {
+  const text = withoutMaths(source)
   const ranges: Array<[number, number]> = []
   let start = 0
   for (const m of text.matchAll(/[.!?…]+["'”’»)\]]*(?=\s|$)|[。！？।॥]+["'”’」』)]*/gu)) {
@@ -573,7 +581,8 @@ function partsOf(block: Block, text: string, start: number, end: number, proseOf
   }
 
   // 4. Clause by clause, what is not read on its own.
-  const clauses = between(start, end, unitMarks).flatMap(([from, to]) => clausesOf(text, from, to))
+  const open = withoutMaths(text)
+  const clauses = between(start, end, unitMarks).flatMap(([from, to]) => clausesOf(open, from, to))
   const languages = clausesIn(clauses.map(([from, to]) => proseBetween(from, to, held)), language, seen)
   const parts: Part[] = [...clauses.map(([from, to], i): Part => [from, to, languages[i]!]), ...unitMarks].sort((a, b) => a[0] - b[0])
   for (const [, , spoken] of parts) seen.add(spoken)
@@ -625,6 +634,8 @@ function sentencesOf(block: Block, index: number, isOpening: boolean, twins: Twi
       .map(([run, part]) => (run.style.isCode ? ' ' : part))
       .join('')
       .replace(UNREAD, ' ')
+  /** Code as it is said by English rules, but for those of rates and maths. */
+  const codeAs = (code: string) => shielded(sayCode(code), 'en')
   let isFirst = isOpening
   /** What is read for itself, in one piece or, where it is the reply's first, in two. */
   const inPieces = (from: number, to: number, kept: ReadonlyArray<[number, number]> = []): Array<[number, number]> => {
@@ -639,7 +650,7 @@ function sentencesOf(block: Block, index: number, isOpening: boolean, twins: Twi
       const said = cued(start, end, isSaid =>
         say(
           readOf(runs, start, end)
-            .map(([run, part]) => (run.isSilent ? silent(run, 'en', isSaid) : run.style.isCode ? sayCode(part) : nameGreek(part)))
+            .map(([run, part]) => (run.isSilent ? silent(run, 'en', isSaid) : run.style.isCode ? codeAs(part) : nameGreek(part)))
             .join(''),
           'en',
           [],
@@ -669,8 +680,8 @@ function sentencesOf(block: Block, index: number, isOpening: boolean, twins: Twi
               if (run.isSilent) return silent(run, language, isSaid)
               const read = legible(part)
               if (!run.style.isCode) return read
-              if (language === 'en') return sayCode(read)
-              return isFileLike(read) ? sayOptions(read, hold(held, 'dash')) : hold(held, sayable(sayCode(read), 'en', twins))
+              if (language === 'en') return codeAs(read)
+              return isFileLike(read) ? sayOptions(shielded(read, language), hold(held, 'dash')) : hold(held, sayable(codeAs(read), 'en', twins))
             })
             .join('')
         // English set apart, in a unit of another language: held aside, said by English rules.
@@ -679,7 +690,7 @@ function sentencesOf(block: Block, index: number, isOpening: boolean, twins: Twi
           ...between(from, to, english).map(([a, b]): [number, string] => [a, read(a, b)]),
           ...english.map(([a, b]): [number, string] => [
             a,
-            hold(held, sayable(readOf(runs, a, b).map(([run, part]) => (run.style.isCode ? sayCode(part) : legible(part))).join(''), 'en', twins)),
+            hold(held, sayable(readOf(runs, a, b).map(([run, part]) => (run.style.isCode ? codeAs(part) : legible(part))).join(''), 'en', twins)),
           ]),
         ]
           .sort((x, y) => x[0] - y[0])
