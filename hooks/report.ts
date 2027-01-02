@@ -69,6 +69,7 @@ async function makeReport($: $, s: Settings, name: ProblemName | null, surface: 
       `microphone pause ${isOn(now.micPause)}`,
       `voice ${VOICES.find(voice => voice.id === now.voice)?.option ?? 'other'}`,
       `speed ${now.speed}`,
+      `play button first ${isOn(now.playFirst)}`,
       `player ${s.player}`,
       `own server ${own ? 'yes' : 'no'}`,
     ].join(', ')}`,

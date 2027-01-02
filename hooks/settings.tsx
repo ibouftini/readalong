@@ -32,6 +32,7 @@ export function picksFor($: $, s: Settings, now: Now): Picks {
     view: keep('view'),
     // Said from the next reading on: the one under way goes on as it was made.
     cues: keep('cues'),
+    playFirst: keep('playFirst'),
     // A chime picked is heard at once, and again when pressed again, to tell them apart by ear.
     chime: async value => {
       await pick($, s, 'chime', value)
@@ -111,10 +112,13 @@ export function framePad(surface: RenderSurface): { paddingY?: number } {
   return surface === 'vscode' ? { paddingY: 0.4 } : {}
 }
 
+/** How wide the column of names is, in `ch`. In a terminal a letter takes a whole one, and the longest name has eleven. */
+export const nameWidth = (surface: RenderSurface) => (surface === 'terminal' ? 11 : 10)
+
 /** A row's name, in the column of names. */
 export function rowName({ Box, Text }: UI, surface: RenderSurface, name: string): RenderElement {
   return (
-    <Box width={10} flexShrink={0} {...(surface === 'vscode' ? LEVEL : {})}>
+    <Box width={nameWidth(surface)} flexShrink={0} {...(surface === 'vscode' ? LEVEL : {})}>
       <Text dimColor>{name}</Text>
     </Box>
   )
@@ -213,7 +217,7 @@ export function advancedSection(ui: UI, surface: RenderSurface, rows: RenderElem
 const CHOICES_WIDTH = 22
 
 /** How wide a group of settings is before it grows, in `ch`: its longest row, or in a terminal the colours on two lines. */
-const GROUP_WIDTH = { vscode: 39, terminal: 49 }
+const GROUP_WIDTH = { vscode: 39, terminal: 50 }
 
 /**
  * The settings' three groups, arranged by the room there is, with no width to compare: each is a
@@ -522,6 +526,17 @@ export function settingsRows(
       now.cues,
       picks.cues,
       'code, tables, links',
+    ),
+    // Whether play and pause stay first in the player, or the previous sentence comes before them (reply.tsx).
+    row(
+      'playFirst',
+      'Play button',
+      [
+        [true, 'Always first'],
+        [false, 'Can move'],
+      ] as const,
+      now.playFirst,
+      picks.playFirst,
     ),
     // The player's switch, for a terminal, whose clicks reach the player in one of its two layouts alone.
     ...(surface === 'terminal'

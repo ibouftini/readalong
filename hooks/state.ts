@@ -146,6 +146,8 @@ export type Settings = {
   micPause: boolean
   /** Whether what is drawn and not read is said to be there: "code, 3 lines". */
   cues: boolean
+  /** Whether the player's row starts with play and pause, or with the previous sentence. */
+  playFirst: boolean
 }
 
 /** The speeds the player offers, with the configured one added when it is not among them. */
@@ -195,6 +197,7 @@ export function settingsFrom(options: PluginOptions): Settings {
     wasChimeOn: bool('chime', true),
     micPause: bool('micPause', true),
     cues: bool('cues', true),
+    playFirst: bool('playFirst', true),
   }
 }
 

@@ -117,7 +117,7 @@ test('the report says what is needed to help, and nothing of the person: not a w
       'readalong 0.4.0, problem RA-41 (no-player)',
       'Claude Code 2.1.358, VS Code, Linux x86_64',
       'Voice: installed 0.3.1, needs 0.4.0, answers, model yes, sound no',
-      'Settings: auto-read off, chime ripple, alert off, microphone pause on, voice other, speed 1, player auto, own server yes',
+      'Settings: auto-read off, chime ripple, alert off, microphone pause on, voice other, speed 1, play button first on, player auto, own server yes',
       'Earlier in this session: RA-41, 2 times',
     ].join('\n'),
   ])

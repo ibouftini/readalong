@@ -61,7 +61,8 @@ const CONTROLS = {
   previous: { icon: 'skip-back', name: 'Previous sentence', word: 'previous' },
   pause: { icon: 'pause', name: 'Pause', word: 'pause' },
   resume: { icon: 'play', name: 'Resume', word: 'play' },
-  loading: { icon: 'loader-circle', name: 'Loading', word: 'loading' },
+  // Pressed while the voice loads, it pauses: so that comes first in its name.
+  loading: { icon: 'loader-circle', name: 'Pause, loading', word: 'pause' },
   next: { icon: 'skip-forward', name: 'Next sentence', word: 'next' },
   stop: { icon: 'square', name: 'Stop reading', word: 'stop' },
   whole: { icon: 'chevrons-up-down', name: 'Show the whole reply', word: 'whole' },
@@ -223,7 +224,7 @@ async function drawMenu($: $, s: Settings, ui: UI, e: ReplyEvent, now: Now): Pro
   // A terminal gives a field under a reply no keys: what is typed goes to the prompt. The panel's
   // has them. The opening is the press's own, as one it does not wait for counts as unasked.
   const openForCode = async () => {
-    const opened = await openPanel($, 24, true)
+    const opened = await openPanel($, 25, true)
     if (opened?.isPlaced === false) $.ui.toast(`The panel could not open (${opened.reason})`)
   }
   const code = { say: (text: string) => $.ui.toast(text), ...(e.surface === 'terminal' ? { open: openForCode } : {}) }
@@ -259,9 +260,12 @@ async function drawNotice($: $, s: Settings, ui: UI, e: ReplyEvent, notice: NonN
 }
 
 /**
- * The player: back, pause, next, stop, the window's switch where the reply is long enough to have
+ * The player: pause, back, next, stop, the window's switch where the reply is long enough to have
  * one, the settings, the speed and the place. A shorter reply is drawn whole either way, so a
  * switch would change nothing.
+ *
+ * Pause comes first as the button that began the reading did, so it is under the mouse already: who
+ * pressed by mistake presses again in the same place. Back is first for those who pick it.
  */
 async function drawPlayer(
   $: $,
@@ -276,14 +280,16 @@ async function drawPlayer(
   const isTerminal = e.surface === 'terminal'
   const isBusy = playing.phase === 'loading' || playing.phase === 'starting'
   const hasIcons = (e.surface === 'vscode' || e.surface === 'desktop') && 'Svg' in ui
-  const spinnerFrame = isBusy && !hasIcons ? SPINNER[(await read($, frame)) % SPINNER.length] : undefined
+  // Where there are no icons, the word goes beside the spinner, which alone does not say what a press does.
+  const spinnerFrame = isBusy && !hasIcons ? `${SPINNER[(await read($, frame)) % SPINNER.length]} ${CONTROLS.loading.word}` : undefined
   const switchView = () => void pick($, s, 'view', now.view === 'window' ? 'whole' : 'window')
+  const back = control('previous', 'previous', () => void step($, -1))
+  const pause = control('read', isBusy ? 'loading' : playing.phase === 'paused' ? 'resume' : 'pause', playOrPause, spinnerFrame)
   // Gaps in cells: the editor reads a number as `ch` and ignores the named steps.
   return (
     <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={3} rowGap={isTerminal ? 0 : 0.4} {...airBelow(e)}>
       <Box flexDirection="row" alignItems="center" columnGap={1}>
-        {control('previous', 'previous', () => void step($, -1))}
-        {control('read', isBusy ? 'loading' : playing.phase === 'paused' ? 'resume' : 'pause', playOrPause, spinnerFrame)}
+        {now.playFirst ? [pause, back] : [back, pause]}
         {control('next', 'next', () => void step($, 1))}
         {control('stop', 'stop', () => void stop($))}
         {isLong ? control('view', now.view === 'window' ? 'whole' : 'window', switchView) : null}

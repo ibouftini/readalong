@@ -10,7 +10,7 @@ import { isProblem } from './problems'
 import { nudgeSpeed, placeOf, sentenceNow, step, stop, toggle } from './reader'
 import { clearProblem, openReport } from './report'
 import { hasOwnServer, stopVoice, voiceStatus } from './service'
-import { advancedSection, framePad, levelled, picksFor, ROW_GAP, rowName, settingsGroups, settingsRows } from './settings'
+import { advancedSection, framePad, levelled, nameWidth, picksFor, ROW_GAP, rowName, settingsGroups, settingsRows } from './settings'
 import { installWord, setupRows } from './setup'
 import { speedLabel } from './state'
 import type { Settings } from './state'
@@ -87,7 +87,7 @@ export async function drawPanel(
         {level('panel:stop', <Button key="panel:stop" plain hotkey="s" label="Stop" onPress={() => void stop($)} />)}
         <Text dimColor tabular>{`sentence ${playing.index + 1} of ${playing.count}`}</Text>
       </Box>
-      <Box paddingLeft={11}>
+      <Box paddingLeft={nameWidth(surface) + 1}>
         <Text italic>{said?.speech}</Text>
       </Box>
     </Box>
@@ -104,7 +104,7 @@ export async function drawPanel(
   )
   const isNoticed = notice !== null && last !== null && notice.id === last.id && !isReadingNow
   const noticeRow = isNoticed ? (
-    <Box key="notice" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} paddingLeft={11}>
+    <Box key="notice" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} paddingLeft={nameWidth(surface) + 1}>
       <Text>{`It looks ${notice.language}, and ${await whyUnread($, s)}.`}</Text>
       {notice.hasRest ? <Button key="panel:anyway" label={(await hasOwnServer($, s)) ? 'Read it anyway' : 'Read the rest'} onPress={() => void readLast(true)} /> : null}
     </Box>

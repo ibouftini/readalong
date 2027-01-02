@@ -13,15 +13,15 @@ const CHIMES = ['Rise', 'Ripple', 'Chord', 'Off']
 const UNREAD = ['Dim', 'Plain']
 
 type On = Parameters<typeof mock.clock>[0]
-type Found = { props: Record<string, unknown>; text: string; children: unknown[] }
+type Found = { key?: string; props: Record<string, unknown>; text: string; children: unknown[] }
 type Drawing = {
   find: (q: { type?: string; key?: string; text?: string | RegExp }) => Promise<Found | undefined>
   findAll: (q: { type?: string; key?: string; text?: string | RegExp }) => Promise<Found[]>
 }
 type Pressable = Drawing & { press: (target: { key: string; link?: { href: string } }) => Promise<unknown> }
 
-/** Stands for the voice: each sentence lasts `ms`, its words `wordMs` apart, or not timed. `played` is what was heard. */
-function voice(on: On, clock: MockClock, { ms = 1000, wordMs }: { ms?: number; wordMs?: number } = {}): string[] {
+/** Stands for the voice: each sentence takes `makeMs` to make and lasts `ms`, its words `wordMs` apart, or not timed. `played` is what was heard. */
+function voice(on: On, clock: MockClock, { ms = 1000, wordMs, makeMs = 0 }: { ms?: number; wordMs?: number; makeMs?: number } = {}): string[] {
   const played: string[] = []
   const ends = new Map<string, { at: number; isStopped: boolean; wake: () => void; ended: Promise<void> }>()
   const json = (data: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(data) } })
@@ -44,6 +44,7 @@ function voice(on: On, clock: MockClock, { ms = 1000, wordMs }: { ms?: number; w
     const route = e.url.replace(/^https?:\/\/[^/]+/, '')
     const body = JSON.parse(typeof e.init?.body === 'string' ? e.init.body : '{}') as Record<string, unknown>
     if (route === '/health') return json({ status: 'healthy', service: 'readalong', protocol: 6, model: true, sessions: 1 })
+    if (route === '/v1/clips' && makeMs > 0) await clock.sleep(makeMs)
     if (route === '/v1/clips') return json({ clip: body.input, ms, words: wordMs === undefined ? [] : String(body.input).split(' ').map((_, i) => i * wordMs) })
     if (route === '/v1/claim') return json({ granted: true })
     if (route === '/v1/play') {
@@ -298,8 +299,8 @@ test('in the editor the choice in force has a dot, named Selected, and a pick ch
     })
   const isRight = async () => {
     for (const { word, isChosen, hasDot, width } of await choices()) expect([word, hasDot, width]).toEqual([word, isChosen, 0])
-    // Auto-read, chime, voice, highlight, follow, unread, alert, microphone, skipped.
-    expect((await choices()).filter(({ hasDot }) => hasDot)).toHaveLength(9)
+    // Auto-read, chime, voice, highlight, follow, unread, alert, microphone, skipped, play button.
+    expect((await choices()).filter(({ hasDot }) => hasDot)).toHaveLength(10)
   }
   await isRight()
   const words = (await choices()).map(({ word }) => word)
@@ -317,6 +318,110 @@ test('in the editor the choice in force has a dot, named Selected, and a pick ch
   expect((await names()).map(text => /Yellow|Blue/.exec(text)?.[0])).toEqual(['Blue'])
   // The editor shows the address as `decodeURI` reads it, which leaves some characters encoded.
   expect((await names()).map(text => decodeURI(/\((\S+)\)$/.exec(text)?.[1] ?? ''))).toEqual(['file: Blue selected'])
+  await ui.unmount()
+})
+
+// --- The player's first two buttons, and the setting for which comes first ---
+
+/** The player's first buttons by key, and what a screen reader says of each, in the order drawn. Nothing reverses a row, so it is the order seen and the order Tab takes. */
+async function firstControls(ui: Drawing, count: number): Promise<Array<[string, string]>> {
+  for (const box of await ui.findAll({ type: 'Box' })) expect(String(box.props.flexDirection ?? 'row')).not.toMatch(/reverse/)
+  const named = async (type: 'Button' | 'Markdown') =>
+    (await ui.findAll({ type })).flatMap(({ key, props }) => {
+      // In the editor a control is a link, its name on the line under the one that shows.
+      const name = type === 'Button' ? String(props.label) : /^\[\\\n(.*?)\u00a0{60}\]/.exec(String(props.text))?.[1]?.replace(/\u00a0/g, ' ')
+      return key === undefined || name === undefined ? [] : [[key, name] as [string, string]]
+    })
+  return [...(await named('Button')), ...(await named('Markdown'))].slice(0, count)
+}
+
+const SAID = {
+  words: { read: 'read aloud', loading: /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] pause$/, pause: 'pause', resume: 'play', previous: 'previous', next: 'next' },
+  names: { read: 'Read aloud', loading: 'Pause, loading', pause: 'Pause', resume: 'Resume', previous: 'Previous sentence', next: 'Next sentence' },
+}
+
+for (const surface of ['terminal', 'mobile', 'desktop', 'vscode'] as const) {
+  for (const playFirst of [true, false]) {
+    test(`play and pause is one button to the keyboard, named for what it does now, and comes ${playFirst ? 'first' : 'second when picked'} (${surface})`, { ...SLOW, options: { playFirst } }, async ($, on) => {
+      const clock = mock.clock(on)
+      mock.store(on)
+      voice(on, clock, { makeMs: 300 })
+      const ui = await $.ui.mount(reply('One is read. Two is not.', surface))
+      const said = SAID[surface === 'terminal' || surface === 'mobile' ? 'words' : 'names']
+      // A surface finds the button that had the focus again by its key: the same one, once, in every state.
+      const isNow = async (state: 'loading' | 'pause' | 'resume') => {
+        const [read, previous] = [['read', typeof said[state] === 'string' ? said[state] : expect.stringMatching(said[state])], ['previous', said.previous]]
+        expect(await firstControls(ui, 3)).toEqual([...(playFirst ? [read, previous] : [previous, read]), ['next', said.next]])
+        expect((await firstControls(ui, 99)).filter(([key]) => key === 'read')).toHaveLength(1)
+      }
+      expect((await firstControls(ui, 1))[0]).toEqual(['read', said.read])
+      await press(ui, 'read')
+      await isNow('loading')
+      await clock.advance(300)
+      await isNow('pause')
+      await press(ui, 'read')
+      await isNow('resume')
+      await press(ui, 'read')
+      await clock.advance(300)
+      await isNow('pause')
+      await press(ui, 'stop')
+      expect((await firstControls(ui, 1))[0]?.[0]).toBe('read')
+      await ui.unmount()
+    })
+  }
+}
+
+test('which button comes first is picked with two buttons, the one in force named as such, in a row that wraps', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  voice(on, clock)
+  const pane = { plugin: 'readalong', component: 'Pane', requestId: 'readalong', props: { title: 'readalong', isFocused: true, bodyColumns: 30, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
+  for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+    const panel = await $.ui.mount({ ...pane, surface })
+    if ((await panel.find({ key: 'row:playFirst' })) === undefined) await press(panel, 'advanced:toggle')
+    // The editor draws the word alone in the button, and a dot named Selected before it.
+    const names = async () =>
+      Promise.all(
+        ['Always first', 'Can move'].map(async word => {
+          const label = String((await panel.find({ key: `playFirst:${word}`, type: 'Button' }))?.props.label).trim()
+          const held = JSON.stringify(await panel.find({ key: `level:playFirst:${word}` }))
+          return surface === 'vscode' && held.includes('"Selected"') ? `${label}, selected` : label
+        }),
+      )
+    expect([surface, await names()]).toEqual([surface, ['Always first, selected', 'Can move']])
+    await press(panel, 'playFirst:Can move')
+    expect([surface, await names()]).toEqual([surface, ['Always first', 'Can move, selected']])
+    await press(panel, 'playFirst:Always first')
+    // With large text or in a narrow panel the second choice goes under the first, and the row's name stays.
+    const row = await panel.find({ key: 'row:playFirst' })
+    expect(row?.text).toMatch(/^Play button/)
+    const choices = (row?.children as Array<{ props?: Record<string, unknown> }>)[1]
+    expect(choices?.props).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1 })
+    await panel.unmount()
+  }
+})
+
+test('in a terminal the name of every setting fits on one line, and the sentence being read starts where the choices do', SLOW, async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  voice(on, clock)
+  const ui = await $.ui.mount(reply('One is read. Two is not.', 'terminal'))
+  await press(ui, 'read')
+  await press(ui, 'settings')
+  if ((await ui.find({ key: 'row:playFirst' })) === undefined) await press(ui, 'advanced:toggle')
+  const rows = (await ui.findAll({ type: 'Box' })).filter(({ key }) => key?.startsWith('row:'))
+  // A row's name: the box it is in, and the one Text in that.
+  const names = rows.map(({ children }) => {
+    const box = children[0] as { props: Record<string, unknown>; children: Array<{ children: string[] }> }
+    return { word: box.children[0]?.children.join('') ?? '', width: Number(box.props.width) }
+  })
+  expect(names.map(({ word }) => word)).toContain('Play button')
+  expect(names.filter(({ word, width }) => word === '' || word.length > width)).toEqual([])
+  const panel = await $.ui.mount({ plugin: 'readalong', component: 'Pane', requestId: 'readalong', props: { title: 'readalong', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 40 }, view: {} }, surface: 'terminal' })
+  const said = (await panel.findAll({ type: 'Box' })).find(({ props, text }) => props.paddingLeft !== undefined && text === 'One is read.')
+  expect(said?.props.paddingLeft).toBe(Number(names[0]?.width) + 1)
+  await panel.unmount()
+  await press(ui, 'stop')
   await ui.unmount()
 })
 

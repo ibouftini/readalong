@@ -48,6 +48,11 @@ test('with nothing set in /config, the chime and the text not read yet are not c
   expect([settingsFrom({}).chime, settingsFrom({}).unread]).toEqual(['auto', 'auto'])
 })
 
+test('play and pause come first unless /config says not: a value that is neither true nor false is no choice', () => {
+  const isFirst = (options: Record<string, string | boolean>) => settingsFrom(options).playFirst
+  expect([isFirst({}), isFirst({ playFirst: true }), isFirst({ playFirst: 'no' }), isFirst({ playFirst: false })]).toEqual([true, true, true, false])
+})
+
 test('each language has its voice, of the kind picked for English, or the voice picked where Kokoro has none', () => {
   expect(voiceFor('en', 'bf_emma')).toBe('bf_emma')
   expect(voiceFor('fr', 'bf_emma')).toBe('ff_siwis')
