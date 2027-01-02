@@ -76,7 +76,8 @@ async function controls(ui: Drawing): Promise<Array<string | undefined>> {
 
 /** What the play/pause control shows: Pause, Resume or Loading. */
 async function toggleShows(ui: Drawing): Promise<string | undefined> {
-  return (await icons(ui)).find(name => ['Pause', 'Resume', 'Loading'].includes(name))
+  const shown = (await icons(ui)).find(name => ['Pause', 'Resume', 'Pause, loading'].includes(name))
+  return shown === 'Pause, loading' ? 'Loading' : shown
 }
 
 /** Whether the reply shows only its read-aloud control, as when it is not being read. */
@@ -380,7 +381,7 @@ test('the editor shows a turning loader icon while the first sentence is synthes
 
   await press(ui, 'read')
   expect(await toggleShows(ui)).toBe('Loading')
-  const loader = (await ui.findAll({ type: 'Svg' })).find(icon => icon.props.alt === 'Loading')
+  const loader = (await ui.findAll({ type: 'Svg' })).find(icon => icon.props.alt === 'Pause, loading')
   expect(String(loader?.props.source)).toContain('<animateTransform')
   expect(host.played).toEqual([])
 
@@ -399,7 +400,7 @@ test('the terminal turns a spinner of text while the first sentence is synthesis
 
   await press(ui, 'read')
   const first = (await ui.find({ key: 'read' }))?.props.label
-  expect(String(first)).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]$/)
+  expect(String(first)).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] pause$/)
   await clock.advance(240)
   expect((await ui.find({ key: 'read' }))?.props.label).not.toBe(first)
   await clock.advance(400)

@@ -336,8 +336,8 @@ async function firstControls(ui: Drawing, count: number): Promise<Array<[string,
 }
 
 const SAID = {
-  words: { read: 'read aloud', loading: /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]$/, pause: 'pause', resume: 'play', previous: 'previous', next: 'next' },
-  names: { read: 'Read aloud', loading: 'Loading', pause: 'Pause', resume: 'Resume', previous: 'Previous sentence', next: 'Next sentence' },
+  words: { read: 'read aloud', loading: /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] pause$/, pause: 'pause', resume: 'play', previous: 'previous', next: 'next' },
+  names: { read: 'Read aloud', loading: 'Pause, loading', pause: 'Pause', resume: 'Resume', previous: 'Previous sentence', next: 'Next sentence' },
 }
 
 for (const surface of ['terminal', 'mobile', 'desktop', 'vscode'] as const) {

@@ -61,7 +61,8 @@ const CONTROLS = {
   previous: { icon: 'skip-back', name: 'Previous sentence', word: 'previous' },
   pause: { icon: 'pause', name: 'Pause', word: 'pause' },
   resume: { icon: 'play', name: 'Resume', word: 'play' },
-  loading: { icon: 'loader-circle', name: 'Loading', word: 'loading' },
+  // Pressed while the voice loads, it pauses: so that comes first in its name.
+  loading: { icon: 'loader-circle', name: 'Pause, loading', word: 'pause' },
   next: { icon: 'skip-forward', name: 'Next sentence', word: 'next' },
   stop: { icon: 'square', name: 'Stop reading', word: 'stop' },
   whole: { icon: 'chevrons-up-down', name: 'Show the whole reply', word: 'whole' },
@@ -279,7 +280,8 @@ async function drawPlayer(
   const isTerminal = e.surface === 'terminal'
   const isBusy = playing.phase === 'loading' || playing.phase === 'starting'
   const hasIcons = (e.surface === 'vscode' || e.surface === 'desktop') && 'Svg' in ui
-  const spinnerFrame = isBusy && !hasIcons ? SPINNER[(await read($, frame)) % SPINNER.length] : undefined
+  // Where there are no icons, the word goes beside the spinner, which alone does not say what a press does.
+  const spinnerFrame = isBusy && !hasIcons ? `${SPINNER[(await read($, frame)) % SPINNER.length]} ${CONTROLS.loading.word}` : undefined
   const switchView = () => void pick($, s, 'view', now.view === 'window' ? 'whole' : 'window')
   const back = control('previous', 'previous', () => void step($, -1))
   const pause = control('read', isBusy ? 'loading' : playing.phase === 'paused' ? 'resume' : 'pause', playOrPause, spinnerFrame)
